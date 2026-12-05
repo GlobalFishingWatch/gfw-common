@@ -308,7 +308,7 @@ def test_run_query_updates_table_metadata_after_the_query():
         schema=schema,
         description="A table.",
         labels={"env": "test"},
-        update_metadata=True,
+        update_table_metadata=True,
     )
 
     helper.client.query.return_value.result.assert_called_once()
@@ -322,7 +322,10 @@ def test_run_query_sets_labels_on_the_destination_table():
     helper = _helper_with_query_job()
 
     helper.run_query(
-        "SELECT 1", destination="dataset.output", labels={"env": "test"}, update_metadata=True
+        "SELECT 1",
+        destination="dataset.output",
+        labels={"env": "test"},
+        update_table_metadata=True,
     )
 
     table = helper.client.update_table.call_args.args[0]
@@ -333,7 +336,9 @@ def test_run_query_sets_labels_on_the_destination_table():
 def test_run_query_without_metadata_or_labels_leaves_the_table_unchanged():
     helper = _helper_with_query_job()
 
-    helper.run_query("SELECT 1", destination="dataset.output", labels={}, update_metadata=True)
+    helper.run_query(
+        "SELECT 1", destination="dataset.output", labels={}, update_table_metadata=True
+    )
 
     assert helper.client.update_table.call_args.args[1] == []
 
@@ -348,7 +353,7 @@ def test_run_query_in_dry_run_does_not_update_the_destination_metadata():
         schema=[{"name": "id", "type": "STRING"}],
         description="A table.",
         labels={"env": "test"},
-        update_metadata=True,
+        update_table_metadata=True,
     )
 
     helper.client.query.return_value.result.assert_called_once()
@@ -422,7 +427,7 @@ def test_run_query_does_not_warn_on_write_truncate_with_schema(caplog):
         destination="dataset.output",
         write_disposition=WriteDisposition.WRITE_TRUNCATE,
         schema=[{"name": "id", "type": "STRING"}],
-        update_metadata=True,
+        update_table_metadata=True,
     )
 
     assert "without a schema" not in caplog.text
@@ -453,7 +458,7 @@ def test_run_query_with_table_config_fields():
         clustering_fields=table_config.clustering_fields,
         schema=table_config.schema,
         description=table_config.description.render(),
-        update_metadata=True,
+        update_table_metadata=True,
     )
 
     job_config = _job_config(helper)

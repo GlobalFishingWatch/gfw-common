@@ -8,7 +8,8 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Union
 from unittest import mock
 
-from google.api_core.exceptions import NotFound
+from google.api_core import retry
+from google.api_core.exceptions import NotFound, PreconditionFailed, RetryError
 from google.cloud import bigquery
 from google.cloud.bigquery import WriteDisposition
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
@@ -17,6 +18,19 @@ from .schema import Schema
 
 
 logger = logging.getLogger(__name__)
+
+# BigQuery rejects a table update with 412 when the table changed after it was read. That
+# happens when another job writes the same table in between, so the update is read again and
+# retried. Once the retries run out, the last 412 is raised as it is.
+_RETRY_ON_PRECONDITION_FAILED = retry.Retry(
+    predicate=retry.if_exception_type(PreconditionFailed),
+    initial=1.0,
+    maximum=10.0,
+    timeout=120.0,
+    on_error=lambda exc: logger.warning(
+        f"Table changed while updating its metadata, retrying: {exc}"
+    ),
+)
 
 
 class TableRecreationError(Exception):
@@ -670,7 +684,8 @@ class BigQueryHelper:
     ) -> bigquery.table.Table:
         """Updates an existing table's schema, description, labels and/or partition filter.
 
-        Only the arguments that are given are updated.
+        Only the arguments that are given are updated. If the table changes while it is being
+        updated (e.g. another job writes it), the table is read again and the update retried.
 
         Args:
             table:
@@ -694,26 +709,33 @@ class BigQueryHelper:
         Returns:
             The updated table.
         """
-        bq_table = self.client.get_table(self._create_table_reference(table))
 
-        fields = []
-        if schema is not None:
-            bq_table.schema = schema
-            fields.append("schema")
+        def update() -> bigquery.table.Table:
+            bq_table = self.client.get_table(self._create_table_reference(table))
 
-        if description is not None:
-            bq_table.description = description
-            fields.append("description")
+            fields = []
+            if schema is not None:
+                bq_table.schema = schema
+                fields.append("schema")
 
-        if labels:
-            bq_table.labels = labels
-            fields.append("labels")
+            if description is not None:
+                bq_table.description = description
+                fields.append("description")
 
-        if require_partition_filter is not None:
-            bq_table.require_partition_filter = require_partition_filter
-            fields.append("require_partition_filter")
+            if labels:
+                bq_table.labels = labels
+                fields.append("labels")
 
-        return self.client.update_table(bq_table, fields)
+            if require_partition_filter is not None:
+                bq_table.require_partition_filter = require_partition_filter
+                fields.append("require_partition_filter")
+
+            return self.client.update_table(bq_table, fields)
+
+        try:
+            return _RETRY_ON_PRECONDITION_FAILED(update)()
+        except RetryError as e:
+            raise e.cause from e
 
     def load_from_json(
         self,

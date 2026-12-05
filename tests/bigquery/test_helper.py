@@ -3,9 +3,12 @@ from unittest import mock
 import pyarrow as pa
 import pytest
 
+from google.api_core import retry
+from google.api_core.exceptions import PreconditionFailed
 from google.cloud import bigquery
 from google.cloud.bigquery import SchemaField, WriteDisposition
 
+from gfw.common.bigquery import helper as helper_module
 from gfw.common.bigquery.helper import BigQueryHelper, QueryResult
 from gfw.common.bigquery.schema import Schema
 from gfw.common.bigquery.table_config import TableConfig
@@ -658,3 +661,31 @@ def test_run_query_creates_session_and_returns_session_id():
 
     assert session_id is not None
     assert isinstance(session_id, str)
+
+
+def test_update_table_metadata_retries_when_the_table_changed_meanwhile(monkeypatch):
+    monkeypatch.setattr("time.sleep", lambda _: None)
+    helper = BigQueryHelper.mocked(project="test")
+    helper.client.update_table.side_effect = [
+        PreconditionFailed("Precondition check failed."),
+        None,
+    ]
+
+    helper.update_table_metadata("dataset.output", description="A table.")
+
+    assert helper.client.get_table.call_count == 2
+    assert helper.client.update_table.call_count == 2
+
+
+def test_update_table_metadata_gives_up_when_the_table_keeps_changing(monkeypatch):
+    short_retry = retry.Retry(
+        predicate=retry.if_exception_type(PreconditionFailed),
+        initial=0.01,
+        timeout=0.05,
+    )
+    monkeypatch.setattr(helper_module, "_RETRY_ON_PRECONDITION_FAILED", short_retry)
+    helper = BigQueryHelper.mocked(project="test")
+    helper.client.update_table.side_effect = PreconditionFailed("Precondition check failed.")
+
+    with pytest.raises(PreconditionFailed):
+        helper.update_table_metadata("dataset.output", description="A table.")

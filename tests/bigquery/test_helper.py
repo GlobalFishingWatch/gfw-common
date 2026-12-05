@@ -689,3 +689,21 @@ def test_update_table_metadata_gives_up_when_the_table_keeps_changing(monkeypatc
 
     with pytest.raises(PreconditionFailed):
         helper.update_table_metadata("dataset.output", description="A table.")
+
+
+def test_run_query_does_not_update_the_table_metadata_when_asked_not_to():
+    helper = _helper_with_query_job()
+
+    helper.run_query(
+        "SELECT 1",
+        destination="dataset.output",
+        write_disposition=WriteDisposition.WRITE_APPEND,
+        schema=[{"name": "id", "type": "STRING"}],
+        description="A table.",
+        labels={"env": "test"},
+        update_metadata=False,
+    )
+
+    helper.client.query.return_value.result.assert_called_once()
+    helper.client.get_table.assert_not_called()
+    helper.client.update_table.assert_not_called()

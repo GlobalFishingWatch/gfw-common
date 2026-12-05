@@ -415,6 +415,7 @@ class BigQueryHelper:
         schema: Optional[List[Dict[str, str]]] = None,
         description: Optional[str] = None,
         allow_table_recreation: bool = False,
+        update_metadata: bool = True,
         **kwargs: Any,
     ) -> QueryResult:
         """Runs a query.
@@ -448,13 +449,23 @@ class BigQueryHelper:
                 The type of partitioning to use (e.g., ``DAY``, ``MONTH``). Defaults to ``DAY``.
 
             schema:
-                Schema to set on the destination table once the query finishes. Always pass it
+                Schema to set on the destination table once the query finishes (needs
+                ``update_metadata``). Always pass it
                 with ``WRITE_TRUNCATE``, which replaces the table's schema with the query's,
                 dropping column descriptions (a warning is logged otherwise). Fields can't be
                 reordered or have their type or mode tightened this way.
 
             description:
-                Description to set on the destination table once the query finishes.
+                Description to set on the destination table once the query finishes (needs
+                ``update_metadata``).
+
+            update_metadata:
+                Whether to set ``schema``, ``description`` and ``labels`` on the destination
+                table once the query finishes. Pass ``False`` when calling ``run_query`` in a
+                loop over the same table, and call ``update_table_metadata`` once after the
+                loop: each update reads the table and patches it, which is wasted work on every
+                call but the last, and it can fail when another job writes the table in
+                between.
 
             allow_table_recreation:
                 Allows dropping and recreating the destination table to change its partitioning
@@ -542,12 +553,16 @@ class BigQueryHelper:
 
         if destination is not None:
             # A dry run doesn't write the destination, which may not exist yet.
-            if not self._dry_run:
+            if update_metadata and not self._dry_run:
                 self.update_table_metadata(
                     destination, schema=schema, description=description, labels=labels
                 )
 
-            if write_disposition == WriteDisposition.WRITE_TRUNCATE and schema is None:
+            if (
+                update_metadata
+                and write_disposition == WriteDisposition.WRITE_TRUNCATE
+                and schema is None
+            ):
                 logger.warning(
                     f"WRITE_TRUNCATE into {destination} without a schema: BigQuery replaces the "
                     "table's schema with the query's, so its column descriptions are lost. "

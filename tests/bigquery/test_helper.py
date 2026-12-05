@@ -308,6 +308,7 @@ def test_run_query_updates_table_metadata_after_the_query():
         schema=schema,
         description="A table.",
         labels={"env": "test"},
+        update_metadata=True,
     )
 
     helper.client.query.return_value.result.assert_called_once()
@@ -320,7 +321,9 @@ def test_run_query_updates_table_metadata_after_the_query():
 def test_run_query_sets_labels_on_the_destination_table():
     helper = _helper_with_query_job()
 
-    helper.run_query("SELECT 1", destination="dataset.output", labels={"env": "test"})
+    helper.run_query(
+        "SELECT 1", destination="dataset.output", labels={"env": "test"}, update_metadata=True
+    )
 
     table = helper.client.update_table.call_args.args[0]
     assert helper.client.update_table.call_args.args[1] == ["labels"]
@@ -330,7 +333,7 @@ def test_run_query_sets_labels_on_the_destination_table():
 def test_run_query_without_metadata_or_labels_leaves_the_table_unchanged():
     helper = _helper_with_query_job()
 
-    helper.run_query("SELECT 1", destination="dataset.output", labels={})
+    helper.run_query("SELECT 1", destination="dataset.output", labels={}, update_metadata=True)
 
     assert helper.client.update_table.call_args.args[1] == []
 
@@ -345,6 +348,7 @@ def test_run_query_in_dry_run_does_not_update_the_destination_metadata():
         schema=[{"name": "id", "type": "STRING"}],
         description="A table.",
         labels={"env": "test"},
+        update_metadata=True,
     )
 
     helper.client.query.return_value.result.assert_called_once()
@@ -418,6 +422,7 @@ def test_run_query_does_not_warn_on_write_truncate_with_schema(caplog):
         destination="dataset.output",
         write_disposition=WriteDisposition.WRITE_TRUNCATE,
         schema=[{"name": "id", "type": "STRING"}],
+        update_metadata=True,
     )
 
     assert "without a schema" not in caplog.text
@@ -448,6 +453,7 @@ def test_run_query_with_table_config_fields():
         clustering_fields=table_config.clustering_fields,
         schema=table_config.schema,
         description=table_config.description.render(),
+        update_metadata=True,
     )
 
     job_config = _job_config(helper)
@@ -691,7 +697,7 @@ def test_update_table_metadata_gives_up_when_the_table_keeps_changing(monkeypatc
         helper.update_table_metadata("dataset.output", description="A table.")
 
 
-def test_run_query_does_not_update_the_table_metadata_when_asked_not_to():
+def test_run_query_does_not_update_the_table_metadata_by_default():
     helper = _helper_with_query_job()
 
     helper.run_query(
@@ -701,9 +707,21 @@ def test_run_query_does_not_update_the_table_metadata_when_asked_not_to():
         schema=[{"name": "id", "type": "STRING"}],
         description="A table.",
         labels={"env": "test"},
-        update_metadata=False,
     )
 
     helper.client.query.return_value.result.assert_called_once()
     helper.client.get_table.assert_not_called()
     helper.client.update_table.assert_not_called()
+
+
+def test_run_query_warns_on_write_truncate_when_the_schema_is_not_updated(caplog):
+    helper = _helper_with_query_job()
+
+    helper.run_query(
+        "SELECT 1",
+        destination="dataset.output",
+        write_disposition=WriteDisposition.WRITE_TRUNCATE,
+        schema=[{"name": "id", "type": "STRING"}],
+    )
+
+    assert "WRITE_TRUNCATE into dataset.output without a schema" in caplog.text

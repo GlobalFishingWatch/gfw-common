@@ -16,7 +16,7 @@ from typing import Any
 DESCRIPTION_TEMPLATE = """\
 ❖ {title} ❖
 {subtitle}.
-⬖ Created by {repo_name}: v{version}.
+⬖ Last updated by {repo_name}: v{version}.
 ⬖ https://github.com/GlobalFishingWatch/{repo_name}.
 
 𝗦𝘂𝗺𝗺𝗮𝗿𝘆

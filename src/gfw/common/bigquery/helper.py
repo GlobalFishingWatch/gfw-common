@@ -265,6 +265,7 @@ class BigQueryHelper:
         schema: Optional[List[bigquery.SchemaField]] = None,
         source_format: str = bigquery.ExternalSourceFormat.PARQUET,
         hive_partition_uri_prefix: Optional[str] = None,
+        hive_partition_keys: Optional[Dict[str, str]] = None,
         require_partition_filter: bool = False,
         replace: bool = False,
         **kwargs: Any,
@@ -290,6 +291,13 @@ class BigQueryHelper:
             hive_partition_uri_prefix:
                 URI prefix for hive partitioning, e.g. ``'gs://bucket/'``.
 
+            hive_partition_keys:
+                Partition keys and their types, in the order of the path, e.g.
+                ``{'event_date': 'DATE', 'event_hour': 'INT64'}``. If given, the hive partitioning
+                mode is ``CUSTOM`` and BigQuery does not list the files to infer the keys, which
+                times out when there are too many. If not given, the mode is ``AUTO``.
+                Requires ``hive_partition_uri_prefix``.
+
             require_partition_filter:
                 If True, queries must include a partition filter. Defaults to False.
 
@@ -309,10 +317,19 @@ class BigQueryHelper:
         external_config.source_uris = source_uris
         external_config.autodetect = schema is None
 
+        if hive_partition_keys and hive_partition_uri_prefix is None:
+            raise ValueError("hive_partition_keys requires hive_partition_uri_prefix.")
+
         if hive_partition_uri_prefix is not None:
             hive_options = bigquery.HivePartitioningOptions()
             hive_options.mode = "AUTO"
             hive_options.source_uri_prefix = hive_partition_uri_prefix
+
+            if hive_partition_keys:
+                keys = "/".join(f"{{{k}:{t}}}" for k, t in hive_partition_keys.items())
+                hive_options.mode = "CUSTOM"
+                hive_options.source_uri_prefix = hive_partition_uri_prefix.rstrip("/") + "/" + keys
+
             hive_options.require_partition_filter = require_partition_filter
             external_config.hive_partitioning = hive_options
 

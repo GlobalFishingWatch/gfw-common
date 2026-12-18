@@ -15,6 +15,7 @@ from typing import Any, Optional, Tuple
 
 from gfw.common.resources import SCHEMAS_FOLDER, load_schema, top_level_package
 
+from .external_source import ExternalSource
 from .table_description import EmptyTableDescription, TableDescription
 
 
@@ -52,21 +53,8 @@ class TableConfig(ABC):
     For an external table, whether queries must filter on a hive partition key.
     """
 
-    source_uris: Optional[list[str]] = None
-    """GCS URIs of the files that back an external table, e.g. ``['gs://bucket/*.parquet']``.
-
-    If set, the table is an external table.
-    """
-
-    hive_partition_uri_prefix: Optional[str] = None
-    """URI prefix for the hive partitioning of an external table, e.g. ``'gs://bucket/'``."""
-
-    hive_partition_keys: Optional[dict[str, str]] = None
-    """Hive partition keys of an external table and their types, in the order of the path.
-
-    For example ``{'event_date': 'DATE', 'event_hour': 'INT64'}``. See
-    :meth:`BigQueryHelper.create_table <gfw.common.bigquery.BigQueryHelper.create_table>`.
-    """
+    external: Optional[ExternalSource] = None
+    """Files that back the table, if it is an external table. None for a native table."""
 
     @cached_property
     def schema(self) -> list[dict[str, str]]:
@@ -91,6 +79,12 @@ class TableConfig(ABC):
         Returns:
             A dictionary of parameters suitable for BigQuery operations.
         """
+        external_config = None
+        if self.external is not None:
+            external_config = self.external.to_external_config(
+                require_partition_filter=self.require_partition_filter
+            )
+
         bigquery_params = {
             "table": self.table_id,
             "schema": self.schema,
@@ -98,9 +92,7 @@ class TableConfig(ABC):
             "partition_field": self.partition_field,
             "clustering_fields": self.clustering_fields,
             "require_partition_filter": self.require_partition_filter,
-            "source_uris": self.source_uris,
-            "hive_partition_uri_prefix": self.hive_partition_uri_prefix,
-            "hive_partition_keys": self.hive_partition_keys,
+            "external_config": external_config,
         }
 
         description = self.render_description()

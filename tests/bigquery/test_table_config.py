@@ -1,5 +1,6 @@
 import pytest
 
+from gfw.common.bigquery.external_source import ExternalSource
 from gfw.common.bigquery.table_config import TableConfig
 from gfw.common.bigquery.table_description import TableDescription
 
@@ -98,13 +99,20 @@ def test_to_bigquery_params_omits_empty_description():
     assert "description" not in config.to_bigquery_params()
 
 
-def test_to_bigquery_params_includes_the_external_source(config):
-    config.source_uris = ["gs://bucket/messages/*.parquet"]
-    config.hive_partition_uri_prefix = "gs://bucket/messages/"
-    config.hive_partition_keys = {"event_date": "DATE"}
+def test_to_bigquery_params_has_no_external_config_by_default(config):
+    assert config.to_bigquery_params()["external_config"] is None
 
-    params = config.to_bigquery_params()
 
-    assert params["source_uris"] == ["gs://bucket/messages/*.parquet"]
-    assert params["hive_partition_uri_prefix"] == "gs://bucket/messages/"
-    assert params["hive_partition_keys"] == {"event_date": "DATE"}
+def test_to_bigquery_params_builds_the_external_config(config):
+    config.external = ExternalSource(
+        source_uris=["gs://bucket/messages/*.parquet"],
+        hive_partition_uri_prefix="gs://bucket/messages/",
+        hive_partition_keys={"event_date": "DATE"},
+    )
+    config.require_partition_filter = True
+
+    external_config = config.to_bigquery_params()["external_config"]
+
+    assert external_config.source_uris == ["gs://bucket/messages/*.parquet"]
+    assert external_config.hive_partitioning.mode == "CUSTOM"
+    assert external_config.hive_partitioning.require_partition_filter is True

@@ -9,6 +9,7 @@ from google.cloud import bigquery
 from google.cloud.bigquery import SchemaField, WriteDisposition
 
 from gfw.common.bigquery import helper as helper_module
+from gfw.common.bigquery.external_source import ExternalSource
 from gfw.common.bigquery.helper import BigQueryHelper, QueryResult
 from gfw.common.bigquery.schema import Schema
 from gfw.common.bigquery.table_config import TableConfig
@@ -738,10 +739,10 @@ def hive_options_of_created_external_table(helper):
     return table.external_data_configuration.hive_partitioning
 
 
-def test_create_table_external_uses_auto_hive_mode_by_default():
+def test_create_external_table_uses_auto_hive_mode_by_default():
     helper = BigQueryHelper.mocked(project="test")
 
-    helper.create_table(
+    helper.create_external_table(
         table="dataset.table",
         source_uris=["gs://bucket/messages/*.parquet"],
         hive_partition_uri_prefix="gs://bucket/messages/",
@@ -753,10 +754,10 @@ def test_create_table_external_uses_auto_hive_mode_by_default():
 
 
 @pytest.mark.parametrize("prefix", ["gs://bucket/messages/", "gs://bucket/messages"])
-def test_create_table_external_with_partition_keys_uses_custom_hive_mode(prefix):
+def test_create_external_table_with_partition_keys_uses_custom_hive_mode(prefix):
     helper = BigQueryHelper.mocked(project="test")
 
-    helper.create_table(
+    helper.create_external_table(
         table="dataset.table",
         source_uris=["gs://bucket/messages/*.parquet"],
         hive_partition_uri_prefix=prefix,
@@ -770,11 +771,11 @@ def test_create_table_external_with_partition_keys_uses_custom_hive_mode(prefix)
     assert hive.require_partition_filter is True
 
 
-def test_create_table_external_partition_keys_require_prefix():
+def test_create_external_table_partition_keys_require_prefix():
     helper = BigQueryHelper.mocked(project="test")
 
     with pytest.raises(ValueError, match="hive_partition_uri_prefix"):
-        helper.create_table(
+        helper.create_external_table(
             table="dataset.table",
             source_uris=["gs://bucket/messages/*.parquet"],
             hive_partition_keys={"event_date": "DATE"},
@@ -783,31 +784,38 @@ def test_create_table_external_partition_keys_require_prefix():
     helper.client.create_table.assert_not_called()
 
 
-def test_create_table_without_source_uris_is_a_native_table():
+def test_create_table_without_external_config_is_a_native_table():
     helper = BigQueryHelper.mocked(project="test")
 
-    helper.create_table(table="dataset.table", schema=[{"name": "id", "type": "STRING"}])
+    helper.create_table(
+        table="dataset.table",
+        schema=[{"name": "id", "type": "STRING"}],
+        require_partition_filter=True,
+    )
 
     table = helper.client.create_table.call_args.args[0]
     assert table.external_data_configuration is None
+    assert table.require_partition_filter is True
+
+
+def test_create_table_with_external_config_is_an_external_table():
+    helper = BigQueryHelper.mocked(project="test")
+    external_config = ExternalSource(source_uris=["gs://bucket/*.parquet"]).to_external_config()
+
+    helper.create_table(
+        table="dataset.table",
+        external_config=external_config,
+        require_partition_filter=True,
+    )
+
+    table = helper.client.create_table.call_args.args[0]
+    assert table.external_data_configuration.source_uris == ["gs://bucket/*.parquet"]
+    assert not table.require_partition_filter
 
 
 def test_create_table_replace_deletes_the_table_first():
     helper = BigQueryHelper.mocked(project="test")
 
-    helper.create_table(
-        table="dataset.table",
-        source_uris=["gs://bucket/*.parquet"],
-        replace=True,
-    )
+    helper.create_table(table="dataset.table", replace=True)
 
     helper.client.delete_table.assert_called_once()
-
-
-def test_create_external_table_is_create_table_with_source_uris():
-    helper = BigQueryHelper.mocked(project="test")
-
-    helper.create_external_table(table="dataset.table", source_uris=["gs://bucket/*.parquet"])
-
-    table = helper.client.create_table.call_args.args[0]
-    assert table.external_data_configuration.source_uris == ["gs://bucket/*.parquet"]

@@ -4,6 +4,8 @@ from unittest import mock
 
 import pytest
 
+from google.api_core.exceptions import NotFound
+
 from gfw.common.beam.pipeline import Pipeline
 from gfw.common.beam.pipeline.hooks import (
     create_table_hook,
@@ -24,6 +26,11 @@ def table_config():
         def to_bigquery_params(self):
             return {"table": self.table_id, "schema": [{"name": "id", "type": "STRING"}]}
 
+        recreate_on = ()
+
+        def differences(self, table):
+            return {}
+
         def delete_query(self, start_date: date, end_date: Optional[date] = None):
             return f"DELETE FROM dataset.table WHERE event_date > '{start_date}'"
 
@@ -43,6 +50,20 @@ def bq_client_factory(bq_clients):
 
     def factory(**kwargs):
         client = mock_factory(**kwargs)
+        bq_clients.append(client)
+        return client
+
+    return factory
+
+
+@pytest.fixture
+def bq_client_factory_without_table(bq_clients):
+    """A bq_client_factory whose clients find no existing table."""
+    mock_factory = BigQueryHelper.get_client_factory(mocked=True)
+
+    def factory(**kwargs):
+        client = mock_factory(**kwargs)
+        client.get_table.side_effect = NotFound("not found")
         bq_clients.append(client)
         return client
 
@@ -104,9 +125,11 @@ def test_create_view_hook_labels_the_view_and_its_ddl_job(
 
 
 def test_create_table_hook_creates_the_table_with_labels(
-    table_config, pipeline, bq_client_factory, bq_clients
+    table_config, pipeline, bq_client_factory_without_table, bq_clients
 ):
-    hook = create_table_hook(table_config, labels=LABELS, bq_client_factory=bq_client_factory)
+    hook = create_table_hook(
+        table_config, labels=LABELS, bq_client_factory=bq_client_factory_without_table
+    )
     hook(pipeline)
 
     (client,) = bq_clients
@@ -114,6 +137,32 @@ def test_create_table_hook_creates_the_table_with_labels(
     assert created_table.table_id == "table"
     assert created_table.labels == LABELS
     assert client.create_table.call_args[1]["exists_ok"] is True
+
+
+def test_create_table_hook_does_not_recreate_a_table_that_matches(
+    table_config, pipeline, bq_client_factory, bq_clients
+):
+    hook = create_table_hook(table_config, labels=LABELS, bq_client_factory=bq_client_factory)
+    hook(pipeline)
+
+    (client,) = bq_clients
+    client.create_table.assert_not_called()
+
+
+def test_create_table_hook_passes_allow_table_recreation(
+    table_config, pipeline, bq_client_factory
+):
+    hook = create_table_hook(
+        table_config,
+        labels=LABELS,
+        allow_table_recreation=True,
+        bq_client_factory=bq_client_factory,
+    )
+
+    with mock.patch.object(BigQueryHelper, "ensure_table") as ensure_table:
+        hook(pipeline)
+
+    ensure_table.assert_called_once_with(table_config, labels=LABELS, allow_table_recreation=True)
 
 
 def test_update_table_hook_sets_the_description_and_labels(

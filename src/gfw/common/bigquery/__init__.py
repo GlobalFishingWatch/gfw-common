@@ -11,6 +11,7 @@ Classes
    :signatures: none
 
    BigQueryHelper
+   Difference
    EmptyTableDescription
    ExternalSource
    QueryResult
@@ -22,6 +23,7 @@ Classes
    ViewConfig
 """
 
+from .difference import Difference
 from .external_source import ExternalSource
 from .helper import BigQueryHelper, QueryResult, TableRecreationError
 from .schema import Schema
@@ -32,6 +34,7 @@ from .view_config import SingleSourceViewConfig, ViewConfig
 
 __all__ = [
     "BigQueryHelper",
+    "Difference",
     "EmptyTableDescription",
     "ExternalSource",
     "QueryResult",

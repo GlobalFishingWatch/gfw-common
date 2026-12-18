@@ -105,9 +105,13 @@ def create_table_hook(
     table_config: TableConfig,
     *,
     labels: dict[str, str],
+    allow_table_recreation: bool = False,
     bq_client_factory: Callable[..., bigquery.Client] = bigquery.client.Client,
 ) -> Callable[[Pipeline], None]:
     """Returns a hook function to create a BigQuery table.
+
+    The table is created if it is missing, see :meth:`BigQueryHelper.ensure_table
+    <gfw.common.bigquery.BigQueryHelper.ensure_table>`.
 
     Args:
         table_config:
@@ -117,22 +121,23 @@ def create_table_hook(
             Labels to set on the table when it's created, e.g., for cost tracking.
             An existing table keeps its labels.
 
+        allow_table_recreation:
+            Whether an existing table whose definition differs from the config may be deleted
+            and created again. See :meth:`BigQueryHelper.ensure_table
+            <gfw.common.bigquery.BigQueryHelper.ensure_table>`. Defaults to False.
+
         bq_client_factory:
             Factory for the BigQuery client. Defaults to a real client. Pass a mocked one
             (e.g., ``BigQueryHelper.get_client_factory(mocked=True)``) to run without BigQuery.
 
     Returns:
         A callable hook that accepts a :class:`~gfw.common.beam.pipeline.Pipeline`
-        instance and creates the view.
+        instance and creates the table.
     """
 
     def _hook(p: Pipeline) -> None:
-        view_id = table_config.table_id
-        logger.info(f"Creating table: {view_id}...")
         bq = BigQueryHelper(client_factory=bq_client_factory, project=p.cloud_options.project)
-        params = table_config.to_bigquery_params()
-        bq.create_table(**params, labels=labels, exists_ok=True)
-        logger.info("Done.")
+        bq.ensure_table(table_config, labels=labels, allow_table_recreation=allow_table_recreation)
 
     return _hook
 

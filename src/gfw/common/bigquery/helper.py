@@ -16,6 +16,7 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 from .external_source import ExternalSource
 from .schema import Schema
+from .table_config import TableConfig
 
 
 logger = logging.getLogger(__name__)
@@ -279,6 +280,63 @@ class BigQueryHelper:
             self.client.delete_table(table_ref, not_found_ok=True)
 
         return self.client.create_table(bq_table, **kwargs)
+
+    def ensure_table(
+        self,
+        table_config: TableConfig,
+        labels: Optional[dict[str, str]] = None,
+        allow_table_recreation: bool = False,
+    ) -> bigquery.table.Table:
+        """Creates the table of a config if it is missing, and maybe recreates it if it differs.
+
+        An existing table is recreated only if ``allow_table_recreation`` is True and it
+        differs from the config in something in :attr:`TableConfig.recreate_on`. Like
+        ``allow_table_recreation`` in :meth:`run_query`, it is a permission, not a request.
+        Any other difference, e.g. the description, is left as it is.
+
+        Args:
+            table_config:
+                The :class:`~gfw.common.bigquery.TableConfig` of the table.
+
+            labels:
+                Labels to set when the table is created. An existing table that is not
+                recreated keeps its labels.
+
+            allow_table_recreation:
+                Whether an existing table that differs may be deleted and created again.
+
+        Returns:
+            The existing table if it was not recreated, otherwise the created one.
+        """
+        table_id = table_config.table_id
+        params = table_config.to_bigquery_params()
+
+        try:
+            existing = self.client.get_table(table_id)
+        except NotFound:
+            logger.info(f"Creating table: {table_id}...")
+
+            return self.create_table(**params, labels=labels, exists_ok=True)
+
+        reasons = {
+            key: difference
+            for key, difference in table_config.differences(existing).items()
+            if key.startswith(table_config.recreate_on)
+        }
+        if not reasons:
+            logger.info(f"Table {table_id} has the expected definition, not recreating.")
+
+            return existing
+
+        description = "; ".join(f"{key} {difference}" for key, difference in reasons.items())
+        if not allow_table_recreation:
+            logger.warning(f"Table {table_id} differs ({description}), not recreating it.")
+
+            return existing
+
+        logger.warning(f"Table {table_id} differs ({description}). Recreating it...")
+
+        return self.create_table(**params, labels=labels, replace=True)
 
     def create_external_table(
         self,

@@ -264,6 +264,8 @@ class BigQueryHelper:
 
         if external_config is None:
             bq_table.require_partition_filter = require_partition_filter
+        else:
+            bq_table.external_data_configuration = external_config
 
         if partition_field is not None:
             bq_table.time_partitioning = bigquery.table.TimePartitioning(
@@ -272,9 +274,6 @@ class BigQueryHelper:
 
         if clustering_fields is not None:
             bq_table.clustering_fields = clustering_fields
-
-        if external_config is not None:
-            bq_table.external_data_configuration = external_config
 
         if replace:
             self.client.delete_table(table_ref, not_found_ok=True)

@@ -8,14 +8,14 @@ Subclasses override :attr:`TableConfig.schema` to adjust it.
 """
 
 from abc import ABC
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from functools import cached_property
 from typing import Any, Optional, Tuple
 
 from gfw.common.resources import SCHEMAS_FOLDER, load_schema, top_level_package
 
-from .table_description import TableDescription
+from .table_description import EmptyTableDescription, TableDescription
 
 
 @dataclass
@@ -31,8 +31,11 @@ class TableConfig(ABC):
     schema_file: str
     """Name of the JSON file defining the schema, in :attr:`SCHEMAS_FOLDER`."""
 
-    description: Optional[TableDescription] = None
-    """Optional :class:`~gfw.common.bigquery.TableDescription` instance for the table metadata."""
+    description: TableDescription = field(default_factory=EmptyTableDescription)
+    """:class:`~gfw.common.bigquery.TableDescription` for the table metadata.
+
+    Defaults to an :class:`~gfw.common.bigquery.EmptyTableDescription` (no description).
+    """
 
     partition_type: str = "DAY"
     """Type of partitioning to apply (e.g., ``DAY``, ``MONTH``)."""
@@ -78,8 +81,9 @@ class TableConfig(ABC):
             "require_partition_filter": self.require_partition_filter,
         }
 
-        if include_description and self.description is not None:
-            bigquery_params["description"] = self.description.render()
+        description = self.description.render()
+        if include_description and description:
+            bigquery_params["description"] = description
 
         return bigquery_params
 

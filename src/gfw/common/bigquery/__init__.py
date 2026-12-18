@@ -11,6 +11,7 @@ Classes
    :signatures: none
 
    BigQueryHelper
+   EmptyTableDescription
    QueryResult
    Schema
    SingleSourceViewConfig
@@ -23,12 +24,13 @@ Classes
 from .helper import BigQueryHelper, QueryResult, TableRecreationError
 from .schema import Schema
 from .table_config import TableConfig
-from .table_description import TableDescription
+from .table_description import EmptyTableDescription, TableDescription
 from .view_config import SingleSourceViewConfig, ViewConfig
 
 
 __all__ = [
     "BigQueryHelper",
+    "EmptyTableDescription",
     "QueryResult",
     "Schema",
     "SingleSourceViewConfig",

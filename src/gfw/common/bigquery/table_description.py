@@ -92,3 +92,18 @@ class TableDescription:
 
         items = sorted(self.relevant_params.items())
         return "\n".join(f"- {k}: {v}" for k, v in items)
+
+
+@dataclass
+class EmptyTableDescription(TableDescription):
+    """A :class:`TableDescription` that renders as an empty string, meaning "no description".
+
+    Safe default for configs without a description: ``description.render()`` always works.
+    """
+
+    repo_name: str = ""
+    """Unused, so that the instance can be created without arguments."""
+
+    def render(self) -> str:
+        """Returns an empty string."""
+        return ""

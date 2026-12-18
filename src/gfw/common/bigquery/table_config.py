@@ -81,11 +81,15 @@ class TableConfig(ABC):
             "require_partition_filter": self.require_partition_filter,
         }
 
-        description = self.description.render()
+        description = self.render_description()
         if include_description and description:
             bigquery_params["description"] = description
 
         return bigquery_params
+
+    def render_description(self) -> str:
+        """Returns the rendered description, or an empty string if there is none."""
+        return self.description.render()
 
     def delete_query(self, start_date: date, end_date: Optional[date] = None) -> str:
         """Returns the query to perform when deleting records from this table."""

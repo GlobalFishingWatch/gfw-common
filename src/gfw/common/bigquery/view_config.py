@@ -6,11 +6,11 @@ top of a single :class:`~gfw.common.bigquery.TableConfig`'s table.
 """
 
 from abc import ABC, abstractmethod
-from dataclasses import InitVar, dataclass
+from dataclasses import InitVar, dataclass, field
 from typing import Any, Optional
 
 from .table_config import TableConfig
-from .table_description import TableDescription
+from .table_description import EmptyTableDescription, TableDescription
 
 
 @dataclass(kw_only=True)
@@ -25,8 +25,11 @@ class ViewConfig(ABC):
     view_id: str
     """The ID of this view."""
 
-    description: Optional[TableDescription] = None
-    """Optional :class:`~gfw.common.bigquery.TableDescription` instance for the view's metadata."""
+    description: TableDescription = field(default_factory=EmptyTableDescription)
+    """:class:`~gfw.common.bigquery.TableDescription` for the view's metadata.
+
+    Defaults to an :class:`~gfw.common.bigquery.EmptyTableDescription` (no description).
+    """
 
     @property
     @abstractmethod
@@ -49,7 +52,7 @@ class ViewConfig(ABC):
         return {
             "view_id": self.view_id,
             "view_query": self.view_query(),
-            "description": self.description.render() if self.description else "",
+            "description": self.description.render(),
             "schema": self.schema,
         }
 

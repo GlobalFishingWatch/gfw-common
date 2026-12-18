@@ -80,3 +80,19 @@ def test_to_bigquery_params_require_partition_filter():
     )
 
     assert config.to_bigquery_params()["require_partition_filter"] is True
+
+
+def test_render_description_is_empty_by_default():
+    config = DummyTableConfig(table_id="p.d.t", schema_file="schema.json")
+
+    assert config.render_description() == ""
+
+
+def test_render_description_renders_the_description(config):
+    assert config.render_description() == config.description.render()
+
+
+def test_to_bigquery_params_omits_empty_description():
+    config = DummyTableConfig(table_id="p.d.t", schema_file="schema.json")
+
+    assert "description" not in config.to_bigquery_params()

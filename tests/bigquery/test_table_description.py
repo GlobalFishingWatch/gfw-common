@@ -1,4 +1,8 @@
-from gfw.common.bigquery.table_description import TO_BE_COMPLETED, TableDescription
+from gfw.common.bigquery.table_description import (
+    TO_BE_COMPLETED,
+    EmptyTableDescription,
+    TableDescription,
+)
 
 
 def test_render_with_relevant_params():
@@ -34,3 +38,7 @@ def test_render_without_relevant_params():
     assert "To be completed." in rendered
     assert "my-project" in rendered
     assert "v1.0.0" in rendered
+
+
+def test_empty_table_description_renders_empty_string():
+    assert EmptyTableDescription().render() == ""

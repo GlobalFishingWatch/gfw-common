@@ -12,7 +12,6 @@ Classes
 
    BigQueryHelper
    EmptyTableDescription
-   ExternalSource
    QueryResult
    Schema
    SingleSourceViewConfig
@@ -24,7 +23,7 @@ Classes
 
 from .helper import BigQueryHelper, QueryResult, TableRecreationError
 from .schema import Schema
-from .table_config import ExternalSource, TableConfig
+from .table_config import TableConfig
 from .table_description import EmptyTableDescription, TableDescription
 from .view_config import SingleSourceViewConfig, ViewConfig
 
@@ -32,7 +31,6 @@ from .view_config import SingleSourceViewConfig, ViewConfig
 __all__ = [
     "BigQueryHelper",
     "EmptyTableDescription",
-    "ExternalSource",
     "QueryResult",
     "Schema",
     "SingleSourceViewConfig",

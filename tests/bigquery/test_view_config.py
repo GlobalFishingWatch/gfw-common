@@ -22,7 +22,6 @@ def config():
         table_id="project.dataset.table",
         schema_file="schema.json",
         partition_field="timestamp",
-        partition_type="DAY",
         clustering_fields=("vessel_id",),
         description=TableDescription(
             version="1.2.3",

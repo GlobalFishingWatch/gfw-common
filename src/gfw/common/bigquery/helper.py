@@ -203,9 +203,17 @@ class BigQueryHelper:
         clustering_fields: Optional[list[str]] = None,
         require_partition_filter: bool = False,
         labels: Optional[dict[str, str]] = None,
+        source_uris: Optional[List[str]] = None,
+        source_format: str = bigquery.ExternalSourceFormat.PARQUET,
+        hive_partition_uri_prefix: Optional[str] = None,
+        hive_partition_keys: Optional[Dict[str, str]] = None,
+        replace: bool = False,
         **kwargs: Any,
     ) -> bigquery.table.Table:
-        """Creates a BigQuery table.
+        """Creates a BigQuery table, native or external.
+
+        The table is external if ``source_uris`` is given, as in BigQuery, where an external
+        table is a table with an external data configuration.
 
         Args:
             table:
@@ -215,7 +223,7 @@ class BigQueryHelper:
                 Text to include in the table's description field.
 
             schema:
-                Schema of the table.
+                Schema of the table. For an external table, if not provided, autodetect is enabled.
 
             partition_field:
                 Name of field to use for time partitioning.
@@ -229,10 +237,31 @@ class BigQueryHelper:
 
             require_partition_filter:
                 Whether queries over the table must filter on the partition field.
-                Only has effect when ``partition_field`` is set.
+                Only has effect when ``partition_field`` is set. For an external table,
+                whether queries must filter on a hive partition key.
 
             labels:
                 Dictionary of labels to audit costs.
+
+            source_uris:
+                List of GCS URIs of an external table, e.g. ``['gs://bucket/*.parquet']``.
+
+            source_format:
+                The format of the source files of an external table. Defaults to PARQUET.
+
+            hive_partition_uri_prefix:
+                URI prefix for hive partitioning, e.g. ``'gs://bucket/'``.
+
+            hive_partition_keys:
+                Partition keys and their types, in the order of the path, e.g.
+                ``{'event_date': 'DATE', 'event_hour': 'INT64'}``. If given, the hive partitioning
+                mode is ``CUSTOM`` and BigQuery does not list the files to infer the keys, which
+                times out when there are too many. If not given, the mode is ``AUTO``.
+                Requires ``hive_partition_uri_prefix``.
+
+            replace:
+                If True, the table will be deleted and recreated if it already exists.
+                Defaults to False.
 
             **kwargs:
                 Extra keyword arguments to be passed to the :meth:`client.create_table` method.
@@ -255,67 +284,45 @@ class BigQueryHelper:
         if clustering_fields is not None:
             bq_table.clustering_fields = clustering_fields
 
+        if source_uris is not None:
+            bq_table.external_data_configuration = self._external_config(
+                source_uris=source_uris,
+                source_format=source_format,
+                autodetect=schema is None,
+                hive_partition_uri_prefix=hive_partition_uri_prefix,
+                hive_partition_keys=hive_partition_keys,
+                require_partition_filter=require_partition_filter,
+            )
+
+        if replace:
+            self.client.delete_table(table_ref, not_found_ok=True)
+
         return self.client.create_table(bq_table, **kwargs)
 
     def create_external_table(
         self,
         table: str,
         source_uris: List[str],
-        description: str = "",
-        schema: Optional[List[bigquery.SchemaField]] = None,
-        source_format: str = bigquery.ExternalSourceFormat.PARQUET,
-        hive_partition_uri_prefix: Optional[str] = None,
-        hive_partition_keys: Optional[Dict[str, str]] = None,
-        require_partition_filter: bool = False,
-        replace: bool = False,
         **kwargs: Any,
     ) -> bigquery.table.Table:
         """Creates a BigQuery external table.
 
-        Args:
-            table:
-                Table name like ``project.dataset.table``.
-
-            source_uris:
-                List of GCS URIs, e.g. ``['gs://bucket/*.parquet']``.
-
-            description:
-                Text to include in the table's description field.
-
-            schema:
-                Schema of the table. If not provided, autodetect is enabled.
-
-            source_format:
-                The format of the source files. Defaults to PARQUET.
-
-            hive_partition_uri_prefix:
-                URI prefix for hive partitioning, e.g. ``'gs://bucket/'``.
-
-            hive_partition_keys:
-                Partition keys and their types, in the order of the path, e.g.
-                ``{'event_date': 'DATE', 'event_hour': 'INT64'}``. If given, the hive partitioning
-                mode is ``CUSTOM`` and BigQuery does not list the files to infer the keys, which
-                times out when there are too many. If not given, the mode is ``AUTO``.
-                Requires ``hive_partition_uri_prefix``.
-
-            require_partition_filter:
-                If True, queries must include a partition filter. Defaults to False.
-
-            replace:
-                If True, the table will be deleted and recreated if it already exists.
-                Defaults to False.
-
-            **kwargs:
-                Extra keyword arguments passed to ``client.create_table``.
-
-        Returns:
-            The created table.
+        Same as :meth:`create_table` with ``source_uris``.
         """
-        table_ref = self._create_table_reference(table)
+        return self.create_table(table, source_uris=source_uris, **kwargs)
 
+    @staticmethod
+    def _external_config(
+        source_uris: List[str],
+        source_format: str,
+        autodetect: bool,
+        hive_partition_uri_prefix: Optional[str],
+        hive_partition_keys: Optional[Dict[str, str]],
+        require_partition_filter: bool,
+    ) -> bigquery.ExternalConfig:
         external_config = bigquery.ExternalConfig(source_format)
         external_config.source_uris = source_uris
-        external_config.autodetect = schema is None
+        external_config.autodetect = autodetect
 
         if hive_partition_keys and hive_partition_uri_prefix is None:
             raise ValueError("hive_partition_keys requires hive_partition_uri_prefix.")
@@ -333,14 +340,7 @@ class BigQueryHelper:
             hive_options.require_partition_filter = require_partition_filter
             external_config.hive_partitioning = hive_options
 
-        bq_table = bigquery.Table(table_ref, schema=schema)
-        bq_table.description = description
-        bq_table.external_data_configuration = external_config
-
-        if replace:
-            self.client.delete_table(table_ref, not_found_ok=True)
-
-        return self.client.create_table(bq_table, **kwargs)
+        return external_config
 
     def create_view(
         self,

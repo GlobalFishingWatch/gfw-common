@@ -63,6 +63,12 @@ class TableConfig(ABC):
         Reads :attr:`schema_file` from :attr:`SCHEMAS_FOLDER`, in the top-level package of the
         subclass (e.g. ``pipe_gaps/assets/schemas``). Override this to adjust the schema,
         starting from ``super().schema``.
+
+        For an external table, it may include the hive partition keys, to give them a
+        description. BigQuery adds those columns to the table itself, so
+        :meth:`to_bigquery_params` leaves them out when creating it, and the schema is applied
+        to the table after that (see :meth:`BigQueryHelper.update_table_metadata
+        <gfw.common.bigquery.BigQueryHelper.update_table_metadata>`).
         """
         return load_schema(top_level_package(type(self)), self.schema_file, self.SCHEMAS_FOLDER)
 
@@ -85,9 +91,14 @@ class TableConfig(ABC):
                 require_partition_filter=self.require_partition_filter
             )
 
+        schema = self.schema
+        if self.external is not None and self.external.hive_partition_keys:
+            keys = self.external.hive_partition_keys
+            schema = [field for field in schema if field["name"] not in keys]
+
         bigquery_params = {
             "table": self.table_id,
-            "schema": self.schema,
+            "schema": schema,
             "partition_type": self.partition_type,
             "partition_field": self.partition_field,
             "clustering_fields": self.clustering_fields,

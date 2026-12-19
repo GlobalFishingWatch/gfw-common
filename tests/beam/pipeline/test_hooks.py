@@ -23,6 +23,10 @@ def table_config():
         description = None
         require_partition_filter = False
 
+        @property
+        def schema(self):
+            return [{"name": "id", "type": "STRING", "description": "An id."}]
+
         def to_bigquery_params(self):
             return {"table": self.table_id, "schema": [{"name": "id", "type": "STRING"}]}
 
@@ -158,10 +162,21 @@ def test_update_table_hook_sets_the_description_and_labels(
     updated_table, fields = client.update_table.call_args[0]
     assert updated_table.description == "A table."
     assert updated_table.labels == LABELS
-    assert fields == ["description", "labels", "require_partition_filter"]
+    assert fields == ["schema", "description", "labels", "require_partition_filter"]
 
 
-def test_update_table_hook_without_description_only_sets_the_labels(
+def test_update_table_hook_sets_the_schema_with_the_field_descriptions(
+    table_config, pipeline, bq_client_factory, bq_clients
+):
+    hook = update_table_hook(table_config, labels=LABELS, bq_client_factory=bq_client_factory)
+    hook(pipeline)
+
+    (client,) = bq_clients
+    updated_table, _ = client.update_table.call_args[0]
+    assert updated_table.schema == table_config.schema
+
+
+def test_update_table_hook_without_description_only_sets_the_schema_and_labels(
     table_config, pipeline, bq_client_factory, bq_clients
 ):
     hook = update_table_hook(table_config, labels=LABELS, bq_client_factory=bq_client_factory)
@@ -169,7 +184,7 @@ def test_update_table_hook_without_description_only_sets_the_labels(
 
     (client,) = bq_clients
     _, fields = client.update_table.call_args[0]
-    assert fields == ["labels", "require_partition_filter"]
+    assert fields == ["schema", "labels", "require_partition_filter"]
 
 
 def test_update_table_hook_applies_require_partition_filter(

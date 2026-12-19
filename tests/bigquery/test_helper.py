@@ -382,6 +382,28 @@ def test_update_table_metadata_only_updates_given_fields():
     assert table.description == "A table."
 
 
+def test_update_table_metadata_keeps_the_fields_of_the_table_that_the_schema_does_not_have():
+    helper = BigQueryHelper.mocked(project="test")
+    helper.client.get_table.return_value = bigquery.Table(
+        "project.dataset.output",
+        schema=[
+            SchemaField("id", "STRING", description="old"),
+            SchemaField("event_date", "DATE"),
+        ],
+    )
+
+    helper.update_table_metadata(
+        "dataset.output", schema=[{"name": "id", "type": "STRING", "description": "new"}]
+    )
+
+    table, fields = helper.client.update_table.call_args[0]
+    assert [(f.name, f.field_type, f.description) for f in table.schema] == [
+        ("id", "STRING", "new"),
+        ("event_date", "DATE", None),
+    ]
+    assert fields == ["schema"]
+
+
 def test_update_table_metadata_sets_require_partition_filter():
     helper = BigQueryHelper.mocked(project="test")
 

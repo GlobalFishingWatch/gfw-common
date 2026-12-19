@@ -116,3 +116,26 @@ def test_to_bigquery_params_builds_the_external_config(config):
     assert external_config.source_uris == ["gs://bucket/messages/*.parquet"]
     assert external_config.hive_partitioning.mode == "CUSTOM"
     assert external_config.hive_partitioning.require_partition_filter is True
+
+
+def test_to_bigquery_params_leaves_the_hive_keys_out_of_the_schema():
+    class KeysTableConfig(TableConfig):
+        @property
+        def schema(self):
+            return [
+                {"name": "id", "type": "STRING"},
+                {"name": "event_date", "type": "DATE", "description": "The date."},
+            ]
+
+    config = KeysTableConfig(
+        table_id="p.d.t",
+        schema_file="schema.json",
+        external=ExternalSource(
+            source_uris=["gs://bucket/*.parquet"],
+            hive_partition_uri_prefix="gs://bucket/",
+            hive_partition_keys={"event_date": "DATE"},
+        ),
+    )
+
+    assert config.to_bigquery_params()["schema"] == [{"name": "id", "type": "STRING"}]
+    assert [field["name"] for field in config.schema] == ["id", "event_date"]

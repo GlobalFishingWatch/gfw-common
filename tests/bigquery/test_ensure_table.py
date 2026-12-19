@@ -3,7 +3,7 @@ import pytest
 from google.api_core.exceptions import NotFound
 from google.cloud import bigquery
 
-from gfw.common.bigquery import BigQueryHelper, ExternalSource, TableConfig
+from gfw.common.bigquery import BigQueryHelper, ExternalSource, TableConfig, TableUpdateError
 
 
 PREFIX = "gs://bucket/messages/"
@@ -44,7 +44,7 @@ def stored_table(config, **changes):
     else:
         hive["fields"] = ["event_date"]
 
-    table = bigquery.Table(TABLE_ID)
+    table = bigquery.Table(TABLE_ID, schema=[bigquery.SchemaField("event_date", "DATE")])
     table.external_data_configuration = bigquery.ExternalConfig.from_api_repr(properties)
 
     return table
@@ -67,9 +67,10 @@ def test_ensure_table_creates_a_missing_table(helper):
 
 
 def test_ensure_table_updates_the_external_source_of_an_existing_table(helper):
-    helper.client.get_table.return_value = bigquery.Table(TABLE_ID)  # not external
+    config = external_config(require_partition_filter=True)
+    helper.client.get_table.return_value = stored_table(external_config())
 
-    helper.ensure_table(external_config(require_partition_filter=True))
+    helper.ensure_table(config)
 
     table, fields = helper.client.update_table.call_args.args
     assert fields == ["external_data_configuration"]
@@ -82,7 +83,7 @@ def test_ensure_table_updates_the_external_source_of_an_existing_table(helper):
 
 
 def test_ensure_table_removes_the_hive_partitioning_of_an_existing_table(helper):
-    helper.client.get_table.return_value = bigquery.Table(TABLE_ID)
+    helper.client.get_table.return_value = stored_table(external_config())
     config = external_config(external=ExternalSource(source_uris=URIS))
 
     helper.ensure_table(config)
@@ -151,7 +152,10 @@ def test_ensure_table_does_not_update_a_table_that_is_up_to_date(helper, config)
         ),
         (external_config(), external_config(require_partition_filter=True)),
         (external_config(), external_config(external=ExternalSource(source_uris=URIS))),
-        (external_config(external=ExternalSource(source_uris=URIS)), external_config()),
+        (
+            external_config(external=ExternalSource(source_uris=URIS)),
+            external_config(external=ExternalSource(URIS, hive_partition_uri_prefix=PREFIX)),
+        ),
     ],
     ids=[
         "hive mode",
@@ -166,5 +170,48 @@ def test_ensure_table_updates_a_table_that_differs(helper, stored, wanted):
     helper.client.get_table.return_value = stored_table(stored)
 
     helper.ensure_table(wanted)
+
+    helper.client.update_table.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "keys",
+    [
+        {"event_date": "STRING"},
+        {"event_date": "DATE", "event_hour": "INT64"},
+        {"event_hour": "INT64"},
+    ],
+    ids=["type", "added key", "other key"],
+)
+def test_ensure_table_raises_if_the_hive_keys_changed(helper, keys):
+    helper.client.get_table.return_value = stored_table(external_config())
+    config = external_config(
+        external=ExternalSource(URIS, hive_partition_uri_prefix=PREFIX, hive_partition_keys=keys)
+    )
+
+    with pytest.raises(TableUpdateError, match="hive partition keys"):
+        helper.ensure_table(config)
+
+    helper.client.update_table.assert_not_called()
+
+
+def test_ensure_table_raises_if_hive_keys_are_added_to_a_table_without_them(helper):
+    helper.client.get_table.return_value = stored_table(
+        external_config(external=ExternalSource(source_uris=URIS))
+    )
+
+    with pytest.raises(TableUpdateError, match="hive partition keys"):
+        helper.ensure_table(external_config())
+
+    helper.client.update_table.assert_not_called()
+
+
+def test_ensure_table_does_not_compare_the_keys_if_the_config_has_none(helper):
+    helper.client.get_table.return_value = stored_table(external_config())
+    auto = external_config(
+        external=ExternalSource(URIS, hive_partition_uri_prefix="gs://bucket/other/")
+    )
+
+    helper.ensure_table(auto)
 
     helper.client.update_table.assert_called_once()

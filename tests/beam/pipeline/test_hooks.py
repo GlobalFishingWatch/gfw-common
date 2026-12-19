@@ -8,9 +8,9 @@ from google.api_core.exceptions import NotFound
 
 from gfw.common.beam.pipeline import Pipeline
 from gfw.common.beam.pipeline.hooks import (
-    create_table_hook,
     create_view_hook,
     delete_events_hook,
+    ensure_table_hook,
     update_table_hook,
 )
 from gfw.common.bigquery.helper import BigQueryHelper
@@ -124,10 +124,10 @@ def test_create_view_hook_labels_the_view_and_its_ddl_job(
     assert ddl_call[1]["job_config"].labels == LABELS
 
 
-def test_create_table_hook_creates_the_table_with_labels(
+def test_ensure_table_hook_creates_the_table_with_labels(
     table_config, pipeline, bq_client_factory_without_table, bq_clients
 ):
-    hook = create_table_hook(
+    hook = ensure_table_hook(
         table_config, labels=LABELS, bq_client_factory=bq_client_factory_without_table
     )
     hook(pipeline)
@@ -139,10 +139,10 @@ def test_create_table_hook_creates_the_table_with_labels(
     assert client.create_table.call_args[1]["exists_ok"] is True
 
 
-def test_create_table_hook_does_not_recreate_a_table_that_matches(
+def test_ensure_table_hook_leaves_a_table_that_matches(
     table_config, pipeline, bq_client_factory, bq_clients
 ):
-    hook = create_table_hook(table_config, labels=LABELS, bq_client_factory=bq_client_factory)
+    hook = ensure_table_hook(table_config, labels=LABELS, bq_client_factory=bq_client_factory)
     hook(pipeline)
 
     (client,) = bq_clients
@@ -188,7 +188,7 @@ def test_update_table_hook_applies_require_partition_filter(
     assert updated_table.require_partition_filter is True
 
 
-@pytest.mark.parametrize("make_hook", [create_view_hook, create_table_hook, update_table_hook])
+@pytest.mark.parametrize("make_hook", [create_view_hook, ensure_table_hook, update_table_hook])
 def test_hooks_require_labels(make_hook):
     with pytest.raises(TypeError, match="labels"):
         make_hook(object())

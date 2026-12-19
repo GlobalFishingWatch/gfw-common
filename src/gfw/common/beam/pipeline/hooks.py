@@ -101,7 +101,7 @@ def delete_events_hook(
     return _hook
 
 
-def create_table_hook(
+def ensure_table_hook(
     table_config: TableConfig,
     *,
     labels: dict[str, str],
@@ -145,7 +145,7 @@ def update_table_hook(
     """Returns a hook function to set a BigQuery table's description, labels and partition filter.
 
     Meant as a post-hook for pipelines that write with ``CREATE_NEVER``: the table is
-    created with its partitioning and clustering in a pre-hook (:func:`create_table_hook`),
+    created with its partitioning and clustering in a pre-hook (:func:`ensure_table_hook`),
     and its description, labels and ``require_partition_filter`` are set here once the data
     is written, so they also reach tables that already existed. Passing the
     description to the load job instead (``destinationTableProperties``) only works on new

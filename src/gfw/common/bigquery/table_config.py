@@ -13,11 +13,8 @@ from datetime import date
 from functools import cached_property
 from typing import Any, Optional, Tuple
 
-from google.cloud import bigquery
-
 from gfw.common.resources import SCHEMAS_FOLDER, load_schema, top_level_package
 
-from .difference import Difference, compare
 from .external_source import ExternalSource
 from .table_description import EmptyTableDescription, TableDescription
 
@@ -104,88 +101,6 @@ class TableConfig(ABC):
 
         return bigquery_params
 
-    def differences(self, table: bigquery.Table) -> dict[str, Difference]:
-        """Compares an existing table with this config.
-
-        The fields the table has and the schema does not (e.g. the hive partition keys) are
-        not differences. Neither are the fields only the schema has. The labels are not compared,
-        because the config does not have them.
-
-        Args:
-            table:
-                The existing BigQuery table.
-
-        Returns:
-            The differences, keyed by the name of the config attribute (``schema.<field>``
-            for the fields of the schema, and ``external.<field>`` for the external source).
-            Empty if there are none.
-        """
-        differences: dict[str, Difference] = {}
-
-        description = self.render_description()
-        if description:
-            compare(differences, "description", table.description, description)
-
-        existing_types = {f.name: _normalize_type(f.field_type) for f in table.schema}
-        for schema_field in self.schema:
-            existing_type = existing_types.get(schema_field["name"])
-            if existing_type is not None:
-                compare(
-                    differences,
-                    f"schema.{schema_field['name']}",
-                    existing_type,
-                    _normalize_type(schema_field["type"]),
-                )
-
-        if self.external is not None:
-            self._external_differences(table, differences)
-
-            return differences
-
-        partitioning = None
-        if table.time_partitioning is not None:
-            partitioning = (table.time_partitioning.type_, table.time_partitioning.field)
-
-        expected_partitioning = None
-        if self.partition_field is not None:
-            expected_partitioning = (self.partition_type, self.partition_field)
-
-        compare(differences, "partitioning", partitioning, expected_partitioning)
-        compare(
-            differences,
-            "clustering_fields",
-            list(table.clustering_fields or []),
-            list(self.clustering_fields or []),
-        )
-        compare(
-            differences,
-            "require_partition_filter",
-            bool(table.require_partition_filter),
-            self.require_partition_filter,
-        )
-
-        return differences
-
-    def _external_differences(
-        self, table: bigquery.Table, differences: dict[str, Difference]
-    ) -> None:
-        existing = table.external_data_configuration
-        if existing is None:
-            differences["external"] = Difference(actual=None, expected=self.external)
-
-            return
-
-        differences.update(self.external.differences(existing))
-
-        hive = existing.hive_partitioning
-        if hive is not None:
-            compare(
-                differences,
-                "require_partition_filter",
-                bool(hive.require_partition_filter),
-                self.require_partition_filter,
-            )
-
     def render_description(self) -> str:
         """Returns the rendered description, or an empty string if there is none."""
         return self.description.render()
@@ -193,11 +108,3 @@ class TableConfig(ABC):
     def delete_query(self, start_date: date, end_date: Optional[date] = None) -> str:
         """Returns the query to perform when deleting records from this table."""
         raise NotImplementedError
-
-
-_TYPE_ALIASES = {"INT64": "INTEGER", "FLOAT64": "FLOAT", "BOOL": "BOOLEAN", "STRUCT": "RECORD"}
-
-
-def _normalize_type(field_type: str) -> str:
-    """Returns the legacy name BigQuery reports for a type, e.g. ``INTEGER`` for ``INT64``."""
-    return _TYPE_ALIASES.get(field_type, field_type)

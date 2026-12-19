@@ -1,13 +1,9 @@
 """Module with the description of the files that back an external BigQuery table."""
 
-import re
-
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from typing import Optional
 
 from google.cloud import bigquery
-
-from .difference import Difference, compare
 
 
 @dataclass(frozen=True)
@@ -89,60 +85,3 @@ class ExternalSource:
         external_config.hive_partitioning = hive_options
 
         return external_config
-
-    @classmethod
-    def from_external_config(cls, config: bigquery.ExternalConfig) -> "ExternalSource":
-        """Builds the source that describes an existing external configuration.
-
-        Args:
-            config:
-                The external configuration of an existing table.
-
-        Returns:
-            The source. The inverse of :meth:`to_external_config`.
-        """
-        prefix = None
-        keys = None
-
-        hive = config.hive_partitioning
-        if hive is not None:
-            prefix = hive.source_uri_prefix
-
-        if hive is not None and hive.mode == "CUSTOM":
-            # "gs://b/p/{k1:T1}/{k2:T2}" -> "gs://b/p/" and {"k1": "T1", "k2": "T2"}
-            prefix, _, rest = prefix.partition("{")
-            keys = dict(re.findall(r"(\w+):(\w+)", rest))
-
-        return cls(
-            source_uris=list(config.source_uris or []),
-            source_format=config.source_format,
-            hive_partition_uri_prefix=prefix,
-            hive_partition_keys=keys,
-        )
-
-    def differences(self, existing: bigquery.ExternalConfig) -> dict[str, Difference]:
-        """Compares an existing external configuration with this source.
-
-        Both are normalized the same way, so that e.g. a prefix with and without a trailing
-        slash do not differ in ``CUSTOM`` mode, where BigQuery stores it with one.
-
-        Args:
-            existing:
-                The external configuration of the existing table.
-
-        Returns:
-            The differences, keyed by ``external.<field>``. Empty if there are none.
-        """
-        expected = ExternalSource.from_external_config(self.to_external_config())
-        actual = ExternalSource.from_external_config(existing)
-
-        differences: dict[str, Difference] = {}
-        for f in fields(self):
-            compare(
-                differences,
-                f"external.{f.name}",
-                getattr(actual, f.name),
-                getattr(expected, f.name),
-            )
-
-        return differences

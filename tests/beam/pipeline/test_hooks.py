@@ -28,9 +28,6 @@ def table_config():
 
         external = None
 
-        def differences(self, table):
-            return {}
-
         def delete_query(self, start_date: date, end_date: Optional[date] = None):
             return f"DELETE FROM dataset.table WHERE event_date > '{start_date}'"
 
@@ -139,7 +136,7 @@ def test_ensure_table_hook_creates_the_table_with_labels(
     assert client.create_table.call_args[1]["exists_ok"] is True
 
 
-def test_ensure_table_hook_leaves_a_table_that_matches(
+def test_ensure_table_hook_leaves_an_existing_native_table(
     table_config, pipeline, bq_client_factory, bq_clients
 ):
     hook = ensure_table_hook(table_config, labels=LABELS, bq_client_factory=bq_client_factory)

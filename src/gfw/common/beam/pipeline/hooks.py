@@ -109,7 +109,8 @@ def ensure_table_hook(
 ) -> Callable[[Pipeline], None]:
     """Returns a hook function to create a BigQuery table.
 
-    The table is created if it is missing, and an existing external table is updated, see :meth:`BigQueryHelper.ensure_table
+    The table is created if it is missing, and the external source of an existing external
+    table is updated, see :meth:`BigQueryHelper.ensure_table
     <gfw.common.bigquery.BigQueryHelper.ensure_table>`.
 
     Args:

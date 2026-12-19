@@ -14,7 +14,6 @@ from google.cloud import bigquery
 from google.cloud.bigquery import WriteDisposition
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
-from .difference import Difference
 from .external_source import ExternalSource
 from .schema import Schema
 from .table_config import TableConfig
@@ -34,10 +33,6 @@ _RETRY_ON_PRECONDITION_FAILED = retry.Retry(
         f"Table changed while updating its metadata, retrying: {exc}"
     ),
 )
-
-
-class TableUpdateError(Exception):
-    """Raised when a table still differs from its config after updating it."""
 
 
 class TableRecreationError(Exception):
@@ -291,13 +286,15 @@ class BigQueryHelper:
         table_config: TableConfig,
         labels: Optional[dict[str, str]] = None,
     ) -> bigquery.table.Table:
-        """Creates the table of a config if it is missing, and updates its external source.
+        """Creates the table of a config if it is missing, and applies its external source.
 
-        An existing external table is updated in place if its external source or its partition
-        filter differs from the config, see :meth:`TableConfig.differences`. The table is never
-        deleted or recreated. Any other difference, e.g. the description or the schema, and any
-        difference of a native table, is only logged. For those, see :meth:`update_table_metadata`
-        and ``allow_table_recreation`` in :meth:`run_query`.
+        An existing external table gets the external source of the config every time, in place:
+        the table is never deleted or recreated, and updating it does not read the files. This
+        makes its source URIs, hive partitioning and partition filter follow the config.
+        An existing native table is left as it is.
+
+        If the table changes while it is being updated (e.g. another job writes it), it is read
+        again and the update retried.
 
         Args:
             table_config:
@@ -307,10 +304,7 @@ class BigQueryHelper:
                 Labels to set when the table is created. An existing table keeps its labels.
 
         Returns:
-            The existing table, updated if it needed it, or the created one.
-
-        Raises:
-            TableUpdateError: If the table still differs after updating it.
+            The created table, or the existing one, updated if it is external.
         """
         table_id = table_config.table_id
 
@@ -323,34 +317,22 @@ class BigQueryHelper:
                 **table_config.to_bigquery_params(), labels=labels, exists_ok=True
             )
 
-        differences = table_config.differences(existing)
-        updatable = _updatable_differences(table_config, differences)
-        for key, difference in differences.items():
-            if key not in updatable:
-                logger.warning(f"Table {table_id}: {key} {difference}. Leaving it as it is.")
-
-        if not updatable:
-            logger.info(f"Table {table_id} has the expected external source.")
-
+        if table_config.external is None:
             return existing
 
-        description = "; ".join(f"{key} {difference}" for key, difference in updatable.items())
-        logger.warning(f"Table {table_id} differs ({description}). Updating it...")
-
-        existing.external_data_configuration = table_config.external.to_external_config(
-            require_partition_filter=table_config.require_partition_filter
-        )
-        self.client.update_table(existing, ["external_data_configuration"])
-
-        updated = self.client.get_table(table_id)
-        remaining = _updatable_differences(table_config, table_config.differences(updated))
-        if remaining:
-            raise TableUpdateError(
-                f"{table_id} still differs after updating it: "
-                + "; ".join(f"{key} {difference}" for key, difference in remaining.items())
+        def update() -> bigquery.table.Table:
+            bq_table = self.client.get_table(table_id)
+            bq_table.external_data_configuration = table_config.external.to_external_config(
+                require_partition_filter=table_config.require_partition_filter
             )
 
-        return updated
+            return self.client.update_table(bq_table, ["external_data_configuration"])
+
+        logger.info(f"Updating the external source of table {table_id}...")
+        try:
+            return _RETRY_ON_PRECONDITION_FAILED(update)()
+        except RetryError as e:
+            raise e.cause from e
 
     def create_external_table(
         self,
@@ -946,17 +928,3 @@ def _has_policy_tags(fields: List[Any]) -> bool:
         if _has_policy_tags(list(field.fields)):
             return True
     return False
-
-
-def _updatable_differences(
-    table_config: TableConfig, differences: dict[str, Difference]
-) -> dict[str, Difference]:
-    """Returns the differences that updating the external configuration of a table fixes."""
-    if table_config.external is None:
-        return {}
-
-    return {
-        key: difference
-        for key, difference in differences.items()
-        if key.startswith("external.") or key == "require_partition_filter"
-    }

@@ -84,6 +84,26 @@ class ExternalSource:
 
         return external_config
 
+    def to_patch_config(self, require_partition_filter: bool = False) -> bigquery.ExternalConfig:
+        """Returns the external configuration to update an existing table with.
+
+        Same as :meth:`to_external_config`, but if the source is not hive partitioned, the hive
+        partitioning options are sent as ``null``. BigQuery treats a missing field in an update
+        as "keep it", so without it the hive partitioning of the table would not be removed.
+
+        Args:
+            require_partition_filter:
+                Whether queries must filter on a hive partition key.
+
+        Returns:
+            The external configuration.
+        """
+        config = self.to_external_config(require_partition_filter=require_partition_filter)
+        if config.hive_partitioning is None:
+            config._properties["hivePartitioningOptions"] = None
+
+        return config
+
     @classmethod
     def from_external_config(cls, config: bigquery.ExternalConfig) -> "ExternalSource":
         """Builds the source that describes an existing external configuration.

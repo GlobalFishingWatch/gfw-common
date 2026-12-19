@@ -26,7 +26,7 @@ def table_config():
         def to_bigquery_params(self):
             return {"table": self.table_id, "schema": [{"name": "id", "type": "STRING"}]}
 
-        recreate_on = ()
+        external = None
 
         def differences(self, table):
             return {}
@@ -147,22 +147,6 @@ def test_create_table_hook_does_not_recreate_a_table_that_matches(
 
     (client,) = bq_clients
     client.create_table.assert_not_called()
-
-
-def test_create_table_hook_passes_allow_table_recreation(
-    table_config, pipeline, bq_client_factory
-):
-    hook = create_table_hook(
-        table_config,
-        labels=LABELS,
-        allow_table_recreation=True,
-        bq_client_factory=bq_client_factory,
-    )
-
-    with mock.patch.object(BigQueryHelper, "ensure_table") as ensure_table:
-        hook(pipeline)
-
-    ensure_table.assert_called_once_with(table_config, labels=LABELS, allow_table_recreation=True)
 
 
 def test_update_table_hook_sets_the_description_and_labels(

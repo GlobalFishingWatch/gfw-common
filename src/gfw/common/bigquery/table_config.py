@@ -11,7 +11,7 @@ from abc import ABC
 from dataclasses import dataclass, field
 from datetime import date
 from functools import cached_property
-from typing import Any, ClassVar, Optional, Tuple
+from typing import Any, Optional, Tuple
 
 from google.cloud import bigquery
 
@@ -59,27 +59,6 @@ class TableConfig(ABC):
     external: Optional[ExternalSource] = None
     """Files that back the table, if it is an external table. None for a native table."""
 
-    EXTERNAL_RECREATE_ON: ClassVar[tuple[str, ...]] = (
-        "external.source_uris",
-        "external.source_format",
-        "external.hive_partition_uri_prefix",
-        "external.hive_partition_keys",
-        "schema",
-    )
-    """Differences that make an existing external table be recreated, if the caller allows it.
-
-    Everything else (e.g. the description) can be updated in place.
-    """
-
-    NATIVE_RECREATE_ON: ClassVar[tuple[str, ...]] = ()
-    """Same as :attr:`EXTERNAL_RECREATE_ON`, for a native table.
-
-    Empty because recreating a native table deletes its data. Recreating it with
-    :meth:`BigQueryHelper.ensure_table <gfw.common.bigquery.BigQueryHelper.ensure_table>` does not
-    keep its policies either, unlike ``allow_table_recreation`` in
-    :meth:`BigQueryHelper.run_query <gfw.common.bigquery.BigQueryHelper.run_query>`.
-    """
-
     @cached_property
     def schema(self) -> list[dict[str, str]]:
         """Returns the schema of the table.
@@ -124,17 +103,6 @@ class TableConfig(ABC):
             bigquery_params["description"] = description
 
         return bigquery_params
-
-    @property
-    def recreate_on(self) -> tuple[str, ...]:
-        """Keys of :meth:`differences` that make an existing table be recreated.
-
-        A key matches if it starts with one of these, e.g. ``schema`` matches ``schema.id``.
-        """
-        if self.external is None:
-            return self.NATIVE_RECREATE_ON
-
-        return self.EXTERNAL_RECREATE_ON
 
     def differences(self, table: bigquery.Table) -> dict[str, Difference]:
         """Compares an existing table with this config.

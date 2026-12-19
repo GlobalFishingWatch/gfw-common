@@ -3,7 +3,13 @@ import pytest
 from google.api_core.exceptions import NotFound
 from google.cloud import bigquery
 
-from gfw.common.bigquery import BigQueryHelper, Difference, ExternalSource, TableConfig
+from gfw.common.bigquery import (
+    BigQueryHelper,
+    Difference,
+    ExternalSource,
+    TableConfig,
+    TableUpdateError,
+)
 from gfw.common.bigquery.table_description import TableDescription
 
 
@@ -166,11 +172,6 @@ def test_differences_reports_partitioning_and_clustering_of_a_native_table():
     }
 
 
-def test_native_tables_have_nothing_to_recreate_on_by_default():
-    assert native_config().recreate_on == ()
-    assert "external.source_uris" in external_config().recreate_on
-
-
 # ensure_table
 
 
@@ -182,7 +183,7 @@ def test_ensure_table_creates_a_missing_table(helper):
     table = helper.client.create_table.call_args.args[0]
     assert table.labels == {"a": "b"}
     assert table.external_data_configuration.source_uris == URIS
-    helper.client.delete_table.assert_not_called()
+    helper.client.update_table.assert_not_called()
 
 
 def test_ensure_table_keeps_a_table_that_matches(helper):
@@ -190,51 +191,81 @@ def test_ensure_table_keeps_a_table_that_matches(helper):
     existing = existing_external(config)
     helper.client.get_table.return_value = existing
 
-    assert helper.ensure_table(config, allow_table_recreation=True) is existing
+    assert helper.ensure_table(config) is existing
 
+    helper.client.create_table.assert_not_called()
+    helper.client.update_table.assert_not_called()
+
+
+def test_ensure_table_updates_the_external_source_in_place(helper):
+    config = external_config()
+    stale = existing_external(config, source_uris=["gs://bucket/other/*.parquet"])
+    helper.client.get_table.side_effect = [stale, existing_external(config)]
+
+    helper.ensure_table(config)
+
+    updated, fields = helper.client.update_table.call_args.args
+    assert fields == ["external_data_configuration"]
+    assert updated.external_data_configuration.source_uris == URIS
     helper.client.create_table.assert_not_called()
     helper.client.delete_table.assert_not_called()
 
 
-def test_ensure_table_does_not_recreate_unless_allowed(helper, caplog):
+def test_ensure_table_updates_the_partition_filter_in_place(helper):
+    config = external_config(require_partition_filter=True)
+    stale = existing_external(external_config(require_partition_filter=False))
+    helper.client.get_table.side_effect = [stale, existing_external(config)]
+
+    helper.ensure_table(config)
+
+    updated, _ = helper.client.update_table.call_args.args
+    assert updated.external_data_configuration.hive_partitioning.require_partition_filter is True
+
+
+def test_ensure_table_removes_the_hive_partitioning_with_null(helper):
+    config = external_config(external=ExternalSource(source_uris=URIS))
+    stale = existing_external(external_config())
+    helper.client.get_table.side_effect = [stale, existing_external(config)]
+
+    helper.ensure_table(config)
+
+    updated, _ = helper.client.update_table.call_args.args
+    assert updated.external_data_configuration.to_api_repr()["hivePartitioningOptions"] is None
+
+
+def test_ensure_table_raises_if_the_table_still_differs_after_updating(helper):
     config = external_config()
-    existing = existing_external(config, source_uris=["gs://bucket/other/*.parquet"])
+    other = ["gs://bucket/other/*.parquet"]
+    helper.client.get_table.side_effect = [
+        existing_external(config, source_uris=other),
+        existing_external(config, source_uris=other),
+    ]
+
+    with pytest.raises(TableUpdateError, match=r"external\.source_uris"):
+        helper.ensure_table(config)
+
+
+def test_ensure_table_leaves_other_differences_alone(helper, caplog):
+    config = external_config()
+    existing = existing_external(config)
+    existing.schema = [
+        bigquery.SchemaField("id", "STRING"),
+        bigquery.SchemaField("name", "STRING"),
+    ]
     helper.client.get_table.return_value = existing
 
     assert helper.ensure_table(config) is existing
 
-    helper.client.create_table.assert_not_called()
-    helper.client.delete_table.assert_not_called()
-    assert "external.source_uris" in caplog.text
+    helper.client.update_table.assert_not_called()
+    assert "schema.id" in caplog.text
 
 
-def test_ensure_table_recreates_a_table_that_differs_if_allowed(helper):
-    config = external_config()
-    helper.client.get_table.return_value = existing_external(
-        config, source_uris=["gs://bucket/other/*.parquet"]
-    )
-
-    helper.ensure_table(config, allow_table_recreation=True)
-
-    helper.client.delete_table.assert_called_once()
-    helper.client.create_table.assert_called_once()
-
-
-def test_ensure_table_does_not_recreate_for_a_difference_that_is_not_a_reason(helper):
-    config = external_config(require_partition_filter=True)
-    existing = existing_external(external_config(require_partition_filter=False))
-    helper.client.get_table.return_value = existing
-
-    helper.ensure_table(config, allow_table_recreation=True)
-
-    helper.client.create_table.assert_not_called()
-
-
-def test_ensure_table_does_not_recreate_a_native_table_even_if_allowed(helper):
+def test_ensure_table_never_changes_an_existing_native_table(helper):
     existing = existing_native(clustering_fields=["name"])
     helper.client.get_table.return_value = existing
 
-    helper.ensure_table(native_config(), allow_table_recreation=True)
+    assert helper.ensure_table(native_config()) is existing
 
     helper.client.create_table.assert_not_called()
+    helper.client.update_table.assert_not_called()
     helper.client.delete_table.assert_not_called()

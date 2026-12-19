@@ -20,12 +20,13 @@ Classes
    TableConfig
    TableDescription
    TableRecreationError
+   TableUpdateError
    ViewConfig
 """
 
 from .difference import Difference
 from .external_source import ExternalSource
-from .helper import BigQueryHelper, QueryResult, TableRecreationError
+from .helper import BigQueryHelper, QueryResult, TableRecreationError, TableUpdateError
 from .schema import Schema
 from .table_config import TableConfig
 from .table_description import EmptyTableDescription, TableDescription
@@ -43,5 +44,6 @@ __all__ = [
     "TableConfig",
     "TableDescription",
     "TableRecreationError",
+    "TableUpdateError",
     "ViewConfig",
 ]

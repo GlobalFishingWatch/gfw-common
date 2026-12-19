@@ -14,6 +14,7 @@ from google.cloud import bigquery
 from google.cloud.bigquery import WriteDisposition
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
+from .difference import Difference
 from .external_source import ExternalSource
 from .schema import Schema
 from .table_config import TableConfig
@@ -33,6 +34,10 @@ _RETRY_ON_PRECONDITION_FAILED = retry.Retry(
         f"Table changed while updating its metadata, retrying: {exc}"
     ),
 )
+
+
+class TableUpdateError(Exception):
+    """Raised when a table still differs from its config after updating it."""
 
 
 class TableRecreationError(Exception):
@@ -285,58 +290,67 @@ class BigQueryHelper:
         self,
         table_config: TableConfig,
         labels: Optional[dict[str, str]] = None,
-        allow_table_recreation: bool = False,
     ) -> bigquery.table.Table:
-        """Creates the table of a config if it is missing, and maybe recreates it if it differs.
+        """Creates the table of a config if it is missing, and updates its external source.
 
-        An existing table is recreated only if ``allow_table_recreation`` is True and it
-        differs from the config in something in :attr:`TableConfig.recreate_on`. Like
-        ``allow_table_recreation`` in :meth:`run_query`, it is a permission, not a request.
-        Any other difference, e.g. the description, is left as it is.
+        An existing external table is updated in place if its external source or its partition
+        filter differs from the config, see :meth:`TableConfig.differences`. The table is never
+        deleted or recreated. Any other difference, e.g. the description or the schema, and any
+        difference of a native table, is only logged. For those, see :meth:`update_table_metadata`
+        and ``allow_table_recreation`` in :meth:`run_query`.
 
         Args:
             table_config:
                 The :class:`~gfw.common.bigquery.TableConfig` of the table.
 
             labels:
-                Labels to set when the table is created. An existing table that is not
-                recreated keeps its labels.
-
-            allow_table_recreation:
-                Whether an existing table that differs may be deleted and created again.
+                Labels to set when the table is created. An existing table keeps its labels.
 
         Returns:
-            The existing table if it was not recreated, otherwise the created one.
+            The existing table, updated if it needed it, or the created one.
+
+        Raises:
+            TableUpdateError: If the table still differs after updating it.
         """
         table_id = table_config.table_id
-        params = table_config.to_bigquery_params()
 
         try:
             existing = self.client.get_table(table_id)
         except NotFound:
             logger.info(f"Creating table: {table_id}...")
 
-            return self.create_table(**params, labels=labels, exists_ok=True)
+            return self.create_table(
+                **table_config.to_bigquery_params(), labels=labels, exists_ok=True
+            )
 
-        reasons = {
-            key: difference
-            for key, difference in table_config.differences(existing).items()
-            if key.startswith(table_config.recreate_on)
-        }
-        if not reasons:
-            logger.info(f"Table {table_id} has the expected definition, not recreating.")
+        differences = table_config.differences(existing)
+        updatable = _updatable_differences(table_config, differences)
+        for key, difference in differences.items():
+            if key not in updatable:
+                logger.warning(f"Table {table_id}: {key} {difference}. Leaving it as it is.")
 
-            return existing
-
-        description = "; ".join(f"{key} {difference}" for key, difference in reasons.items())
-        if not allow_table_recreation:
-            logger.warning(f"Table {table_id} differs ({description}), not recreating it.")
+        if not updatable:
+            logger.info(f"Table {table_id} has the expected external source.")
 
             return existing
 
-        logger.warning(f"Table {table_id} differs ({description}). Recreating it...")
+        description = "; ".join(f"{key} {difference}" for key, difference in updatable.items())
+        logger.warning(f"Table {table_id} differs ({description}). Updating it...")
 
-        return self.create_table(**params, labels=labels, replace=True)
+        existing.external_data_configuration = table_config.external.to_patch_config(
+            require_partition_filter=table_config.require_partition_filter
+        )
+        self.client.update_table(existing, ["external_data_configuration"])
+
+        updated = self.client.get_table(table_id)
+        remaining = _updatable_differences(table_config, table_config.differences(updated))
+        if remaining:
+            raise TableUpdateError(
+                f"{table_id} still differs after updating it: "
+                + "; ".join(f"{key} {difference}" for key, difference in remaining.items())
+            )
+
+        return updated
 
     def create_external_table(
         self,
@@ -932,3 +946,17 @@ def _has_policy_tags(fields: List[Any]) -> bool:
         if _has_policy_tags(list(field.fields)):
             return True
     return False
+
+
+def _updatable_differences(
+    table_config: TableConfig, differences: dict[str, Difference]
+) -> dict[str, Difference]:
+    """Returns the differences that updating the external configuration of a table fixes."""
+    if table_config.external is None:
+        return {}
+
+    return {
+        key: difference
+        for key, difference in differences.items()
+        if key.startswith("external.") or key == "require_partition_filter"
+    }

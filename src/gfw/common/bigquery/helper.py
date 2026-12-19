@@ -279,10 +279,10 @@ class BigQueryHelper:
     ) -> bigquery.table.Table:
         """Creates the table of a config if it is missing, and applies its external source.
 
-        An existing external table gets the external source of the config every time, in place:
-        the table is never deleted or recreated, and updating it does not read the files. This
-        makes its source URIs, hive partitioning and partition filter follow the config.
-        An existing native table is left as it is.
+        An existing external table gets the external source of the config in place, only if it
+        differs from the stored one: the table is never deleted or recreated, and updating it
+        does not read the files. This makes its source URIs, hive partitioning and partition
+        filter follow the config. An existing native table is left as it is.
 
         If the table changes while it is being updated (e.g. another job writes it), it is read
         again and the update retried.
@@ -295,7 +295,7 @@ class BigQueryHelper:
                 Labels to set when the table is created. An existing table keeps its labels.
 
         Returns:
-            The created table, or the existing one, updated if it is external.
+            The created table, or the existing one, updated if it is external and differed.
         """
         table_id = table_config.table_id
 
@@ -311,11 +311,18 @@ class BigQueryHelper:
         if table_config.external is None:
             return existing
 
+        wanted = table_config.external.to_external_config(
+            require_partition_filter=table_config.require_partition_filter
+        )
+        stored = existing.external_data_configuration
+        if stored is not None and _signature(stored) == _signature(wanted):
+            logger.info(f"The external source of table {table_id} is up to date.")
+
+            return existing
+
         def update() -> bigquery.table.Table:
             bq_table = self.client.get_table(table_id)
-            bq_table.external_data_configuration = table_config.external.to_external_config(
-                require_partition_filter=table_config.require_partition_filter
-            )
+            bq_table.external_data_configuration = wanted
 
             return self.client.update_table(bq_table, ["external_data_configuration"])
 
@@ -845,3 +852,20 @@ def _has_policy_tags(fields: List[Any]) -> bool:
         if _has_policy_tags(list(field.fields)):
             return True
     return False
+
+
+def _signature(config: bigquery.ExternalConfig) -> tuple[Any, ...]:
+    """Returns what an external config sets, to compare it with the stored one.
+
+    BigQuery adds fields to the stored hive options (e.g. the partition keys it inferred), and
+    does not store a null or false value we send, so the two configs are never equal.
+    """
+    hive = config.hive_partitioning
+    if hive is None:
+        return (list(config.source_uris), config.source_format, None)
+
+    return (
+        list(config.source_uris),
+        config.source_format,
+        (hive.mode, hive.source_uri_prefix, bool(hive.require_partition_filter)),
+    )

@@ -31,6 +31,25 @@ def external_config(**changes):
     return DummyTableConfig(**kwargs)
 
 
+def stored_table(config, **changes):
+    """The table BigQuery returns for a config: the hive options get a ``fields`` list."""
+    wanted = config.external.to_external_config(
+        require_partition_filter=config.require_partition_filter
+    )
+    properties = wanted.to_api_repr()
+    properties.update(changes)
+    hive = properties.get("hivePartitioningOptions")
+    if hive is None:
+        properties.pop("hivePartitioningOptions", None)
+    else:
+        hive["fields"] = ["event_date"]
+
+    table = bigquery.Table(TABLE_ID)
+    table.external_data_configuration = bigquery.ExternalConfig.from_api_repr(properties)
+
+    return table
+
+
 @pytest.fixture
 def helper():
     return BigQueryHelper.mocked(project="test")
@@ -48,7 +67,7 @@ def test_ensure_table_creates_a_missing_table(helper):
 
 
 def test_ensure_table_updates_the_external_source_of_an_existing_table(helper):
-    helper.client.get_table.return_value = bigquery.Table(TABLE_ID)
+    helper.client.get_table.return_value = bigquery.Table(TABLE_ID)  # not external
 
     helper.ensure_table(external_config(require_partition_filter=True))
 
@@ -82,3 +101,70 @@ def test_ensure_table_never_changes_an_existing_native_table(helper):
     helper.client.create_table.assert_not_called()
     helper.client.update_table.assert_not_called()
     helper.client.delete_table.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        external_config(),
+        external_config(require_partition_filter=True),
+        external_config(external=ExternalSource(source_uris=URIS)),
+        external_config(
+            external=ExternalSource(source_uris=URIS, hive_partition_uri_prefix=PREFIX)
+        ),
+    ],
+)
+def test_ensure_table_does_not_update_a_table_that_is_up_to_date(helper, config):
+    existing = stored_table(config)
+    helper.client.get_table.return_value = existing
+
+    assert helper.ensure_table(config) is existing
+
+    helper.client.update_table.assert_not_called()
+    helper.client.create_table.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("stored", "wanted"),
+    [
+        (
+            external_config(),
+            external_config(external=ExternalSource(URIS, hive_partition_uri_prefix=PREFIX)),
+        ),
+        (
+            external_config(),
+            external_config(
+                external=ExternalSource(
+                    ["gs://bucket/o/*.parquet"],
+                    hive_partition_uri_prefix=PREFIX,
+                    hive_partition_keys=KEYS,
+                )
+            ),
+        ),
+        (
+            external_config(),
+            external_config(
+                external=ExternalSource(
+                    URIS, hive_partition_uri_prefix="gs://bucket/other/", hive_partition_keys=KEYS
+                )
+            ),
+        ),
+        (external_config(), external_config(require_partition_filter=True)),
+        (external_config(), external_config(external=ExternalSource(source_uris=URIS))),
+        (external_config(external=ExternalSource(source_uris=URIS)), external_config()),
+    ],
+    ids=[
+        "hive mode",
+        "source uris",
+        "hive prefix",
+        "partition filter",
+        "hive removed",
+        "hive added",
+    ],
+)
+def test_ensure_table_updates_a_table_that_differs(helper, stored, wanted):
+    helper.client.get_table.return_value = stored_table(stored)
+
+    helper.ensure_table(wanted)
+
+    helper.client.update_table.assert_called_once()

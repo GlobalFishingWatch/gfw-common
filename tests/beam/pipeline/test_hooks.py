@@ -23,6 +23,9 @@ def table_config():
         description = None
         require_partition_filter = False
 
+        def schema_with_hive_keys(self):
+            return self.schema
+
         @property
         def schema(self):
             return [{"name": "id", "type": "STRING", "description": "An id."}]

@@ -107,7 +107,7 @@ def test_to_bigquery_params_builds_the_external_config(config):
     config.external = ExternalSource(
         source_uris=["gs://bucket/messages/*.parquet"],
         hive_partition_uri_prefix="gs://bucket/messages/",
-        hive_partition_keys={"event_date": "DATE"},
+        hive_partition_keys=[{"name": "event_date", "type": "DATE"}],
     )
     config.require_partition_filter = True
 
@@ -118,24 +118,23 @@ def test_to_bigquery_params_builds_the_external_config(config):
     assert external_config.hive_partitioning.require_partition_filter is True
 
 
-def test_to_bigquery_params_leaves_the_hive_keys_out_of_the_schema():
-    class KeysTableConfig(TableConfig):
-        @property
-        def schema(self):
-            return [
-                {"name": "id", "type": "STRING"},
-                {"name": "event_date", "type": "DATE", "description": "The date."},
-            ]
+def test_schema_with_hive_keys_is_the_schema_for_a_native_table(config):
+    assert config.schema_with_hive_keys() == config.schema
 
-    config = KeysTableConfig(
-        table_id="p.d.t",
-        schema_file="schema.json",
-        external=ExternalSource(
-            source_uris=["gs://bucket/*.parquet"],
-            hive_partition_uri_prefix="gs://bucket/",
-            hive_partition_keys={"event_date": "DATE"},
-        ),
+
+def test_schema_with_hive_keys_adds_the_keys_with_their_descriptions(config):
+    key = {"name": "event_date", "type": "DATE", "description": "The date."}
+    config.external = ExternalSource(
+        source_uris=["gs://bucket/*.parquet"],
+        hive_partition_uri_prefix="gs://bucket/",
+        hive_partition_keys=[key],
     )
 
-    assert config.to_bigquery_params()["schema"] == [{"name": "id", "type": "STRING"}]
-    assert [field["name"] for field in config.schema] == ["id", "event_date"]
+    assert config.schema_with_hive_keys() == [*config.schema, key]
+    assert config.to_bigquery_params()["schema"] == config.schema
+
+
+def test_schema_with_hive_keys_is_the_schema_for_an_external_table_without_keys(config):
+    config.external = ExternalSource(source_uris=["gs://bucket/*.parquet"])
+
+    assert config.schema_with_hive_keys() == config.schema

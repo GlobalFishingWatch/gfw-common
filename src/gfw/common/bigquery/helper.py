@@ -927,8 +927,8 @@ def _check_hive_keys(table: bigquery.table.Table, external: ExternalSource) -> N
     types = {field.name: field.field_type for field in table.schema}
     stored = {name: types.get(name) for name in stored_names}
     wanted = {
-        name: _TYPE_ALIASES.get(key_type, key_type)
-        for name, key_type in external.hive_partition_keys.items()
+        key["name"]: _TYPE_ALIASES.get(key["type"], key["type"])
+        for key in external.hive_partition_keys
     }
     if list(stored.items()) == list(wanted.items()):
         return

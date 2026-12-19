@@ -35,7 +35,10 @@ def test_to_external_config_with_partition_keys_uses_custom_hive_mode(prefix):
     source = ExternalSource(
         source_uris=URIS,
         hive_partition_uri_prefix=prefix,
-        hive_partition_keys={"event_source": "STRING", "event_date": "DATE"},
+        hive_partition_keys=[
+            {"name": "event_source", "type": "STRING"},
+            {"name": "event_date", "type": "DATE"},
+        ],
     )
 
     hive = source.to_external_config(require_partition_filter=True).hive_partitioning
@@ -46,7 +49,9 @@ def test_to_external_config_with_partition_keys_uses_custom_hive_mode(prefix):
 
 
 def test_to_external_config_partition_keys_require_prefix():
-    source = ExternalSource(source_uris=URIS, hive_partition_keys={"event_date": "DATE"})
+    source = ExternalSource(
+        source_uris=URIS, hive_partition_keys=[{"name": "event_date", "type": "DATE"}]
+    )
 
     with pytest.raises(ValueError, match="hive_partition_uri_prefix"):
         source.to_external_config()

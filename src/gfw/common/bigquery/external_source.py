@@ -23,13 +23,18 @@ class ExternalSource:
     hive_partition_uri_prefix: Optional[str] = None
     """URI prefix for hive partitioning, e.g. ``'gs://bucket/messages/'``."""
 
-    hive_partition_keys: Optional[dict[str, str]] = None
-    """Hive partition keys and their types, in the order of the path.
+    hive_partition_keys: Optional[list[dict[str, str]]] = None
+    """Hive partition keys, as a small schema: fields with a ``name`` and a ``type``, and
+    optionally a ``description``, in the order of the path.
 
-    For example ``{'event_date': 'DATE', 'event_hour': 'INT64'}``. If given, the hive partitioning
-    mode is ``CUSTOM`` and BigQuery does not list the files to infer the keys, which is slow and
-    times out when there are many. If not given, the mode is ``AUTO``.
+    For example ``[{'name': 'event_date', 'type': 'DATE', 'description': 'The date.'}]``. If
+    given, the hive partitioning mode is ``CUSTOM`` and BigQuery does not list the files to infer
+    the keys, which is slow and times out when there are many. If not given, the mode is ``AUTO``.
     Requires :attr:`hive_partition_uri_prefix`.
+
+    BigQuery adds a column for each key to the table, with no description. The descriptions
+    are set with :meth:`TableConfig.schema_with_hive_keys
+    <gfw.common.bigquery.TableConfig.schema_with_hive_keys>`.
     """
 
     def to_external_config(
@@ -76,7 +81,7 @@ class ExternalSource:
         hive_options.require_partition_filter = require_partition_filter
 
         if self.hive_partition_keys:
-            keys = "/".join(f"{{{k}:{t}}}" for k, t in self.hive_partition_keys.items())
+            keys = "/".join(f"{{{k['name']}:{k['type']}}}" for k in self.hive_partition_keys)
             hive_options.mode = "CUSTOM"
             hive_options.source_uri_prefix = (
                 self.hive_partition_uri_prefix.rstrip("/") + "/" + keys

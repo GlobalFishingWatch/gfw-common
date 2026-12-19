@@ -8,7 +8,7 @@ from gfw.common.bigquery import BigQueryHelper, ExternalSource, TableConfig, Tab
 
 PREFIX = "gs://bucket/messages/"
 URIS = ["gs://bucket/messages/*.parquet"]
-KEYS = {"event_date": "DATE"}
+KEYS = [{"name": "event_date", "type": "DATE"}]
 TABLE_ID = "project.dataset.table"
 
 
@@ -177,9 +177,9 @@ def test_ensure_table_updates_a_table_that_differs(helper, stored, wanted):
 @pytest.mark.parametrize(
     "keys",
     [
-        {"event_date": "STRING"},
-        {"event_date": "DATE", "event_hour": "INT64"},
-        {"event_hour": "INT64"},
+        [{"name": "event_date", "type": "STRING"}],
+        [{"name": "event_date", "type": "DATE"}, {"name": "event_hour", "type": "INT64"}],
+        [{"name": "event_hour", "type": "INT64"}],
     ],
     ids=["type", "added key", "other key"],
 )

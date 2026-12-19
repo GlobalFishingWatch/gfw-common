@@ -14,7 +14,6 @@ from google.cloud import bigquery
 from google.cloud.bigquery import WriteDisposition
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
-from .external_source import ExternalSource
 from .schema import Schema
 from .table_config import TableConfig
 
@@ -325,82 +324,6 @@ class BigQueryHelper:
             return _RETRY_ON_PRECONDITION_FAILED(update)()
         except RetryError as e:
             raise e.cause from e
-
-    def create_external_table(
-        self,
-        table: str,
-        source_uris: List[str],
-        description: str = "",
-        schema: Optional[List[bigquery.SchemaField]] = None,
-        source_format: str = bigquery.ExternalSourceFormat.PARQUET,
-        hive_partition_uri_prefix: Optional[str] = None,
-        hive_partition_keys: Optional[Dict[str, str]] = None,
-        require_partition_filter: bool = False,
-        replace: bool = False,
-        **kwargs: Any,
-    ) -> bigquery.table.Table:
-        """Creates a BigQuery external table.
-
-        Args:
-            table:
-                Table name like ``project.dataset.table``.
-
-            source_uris:
-                List of GCS URIs, e.g. ``['gs://bucket/*.parquet']``.
-
-            description:
-                Text to include in the table's description field.
-
-            schema:
-                Schema of the table. If not provided, autodetect is enabled.
-
-            source_format:
-                The format of the source files. Defaults to PARQUET.
-
-            hive_partition_uri_prefix:
-                URI prefix for hive partitioning, e.g. ``'gs://bucket/'``.
-
-            hive_partition_keys:
-                Partition keys and their types, in the order of the path, e.g.
-                ``{'event_date': 'DATE', 'event_hour': 'INT64'}``. If given, the hive partitioning
-                mode is ``CUSTOM`` and BigQuery does not list the files to infer the keys, which
-                times out when there are too many. If not given, the mode is ``AUTO``.
-                Requires ``hive_partition_uri_prefix``.
-
-            require_partition_filter:
-                If True, queries must include a partition filter. Defaults to False.
-
-            replace:
-                If True, the table will be deleted and recreated if it already exists.
-                Defaults to False.
-
-            **kwargs:
-                Extra keyword arguments passed to ``client.create_table``.
-
-        Returns:
-            The created table.
-        """
-        external_source = ExternalSource(
-            source_uris=source_uris,
-            source_format=source_format,
-            hive_partition_uri_prefix=hive_partition_uri_prefix,
-            hive_partition_keys=hive_partition_keys,
-        )
-        external_config = external_source.to_external_config(
-            autodetect=schema is None,
-            require_partition_filter=require_partition_filter,
-        )
-
-        if replace:
-            self.client.delete_table(self._create_table_reference(table), not_found_ok=True)
-
-        return self.create_table(
-            table,
-            description=description,
-            schema=schema,
-            external_config=external_config,
-            **kwargs,
-        )
 
     def create_view(
         self,

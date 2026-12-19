@@ -272,66 +272,6 @@ class BigQueryHelper:
 
         return self.client.create_table(bq_table, **kwargs)
 
-    def ensure_table(
-        self,
-        table_config: TableConfig,
-        labels: Optional[dict[str, str]] = None,
-    ) -> bigquery.table.Table:
-        """Creates the table of a config if it is missing, and applies its external source.
-
-        An existing external table gets the external source of the config in place, only if it
-        differs from the stored one: the table is never deleted or recreated, and updating it
-        does not read the files. This makes its source URIs, hive partitioning and partition
-        filter follow the config. An existing native table is left as it is.
-
-        If the table changes while it is being updated (e.g. another job writes it), it is read
-        again and the update retried.
-
-        Args:
-            table_config:
-                The :class:`~gfw.common.bigquery.TableConfig` of the table.
-
-            labels:
-                Labels to set when the table is created. An existing table keeps its labels.
-
-        Returns:
-            The created table, or the existing one, updated if it is external and differed.
-        """
-        table_id = table_config.table_id
-
-        try:
-            existing = self.client.get_table(table_id)
-        except NotFound:
-            logger.info(f"Creating table: {table_id}...")
-
-            return self.create_table(
-                **table_config.to_bigquery_params(), labels=labels, exists_ok=True
-            )
-
-        if table_config.external is None:
-            return existing
-
-        wanted = table_config.external.to_external_config(
-            require_partition_filter=table_config.require_partition_filter
-        )
-        stored = existing.external_data_configuration
-        if stored is not None and _signature(stored) == _signature(wanted):
-            logger.info(f"The external source of table {table_id} is up to date.")
-
-            return existing
-
-        def update() -> bigquery.table.Table:
-            bq_table = self.client.get_table(table_id)
-            bq_table.external_data_configuration = wanted
-
-            return self.client.update_table(bq_table, ["external_data_configuration"])
-
-        logger.info(f"Updating the external source of table {table_id}...")
-        try:
-            return _RETRY_ON_PRECONDITION_FAILED(update)()
-        except RetryError as e:
-            raise e.cause from e
-
     def create_view(
         self,
         view_id: str,
@@ -751,6 +691,66 @@ class BigQueryHelper:
 
             return self.client.update_table(bq_table, fields)
 
+        try:
+            return _RETRY_ON_PRECONDITION_FAILED(update)()
+        except RetryError as e:
+            raise e.cause from e
+
+    def ensure_table(
+        self,
+        table_config: TableConfig,
+        labels: Optional[dict[str, str]] = None,
+    ) -> bigquery.table.Table:
+        """Creates the table of a config if it is missing, and applies its external source.
+
+        An existing external table gets the external source of the config in place, only if it
+        differs from the stored one: the table is never deleted or recreated, and updating it
+        does not read the files. This makes its source URIs, hive partitioning and partition
+        filter follow the config. An existing native table is left as it is.
+
+        If the table changes while it is being updated (e.g. another job writes it), it is read
+        again and the update retried.
+
+        Args:
+            table_config:
+                The :class:`~gfw.common.bigquery.TableConfig` of the table.
+
+            labels:
+                Labels to set when the table is created. An existing table keeps its labels.
+
+        Returns:
+            The created table, or the existing one, updated if it is external and differed.
+        """
+        table_id = table_config.table_id
+
+        try:
+            existing = self.client.get_table(table_id)
+        except NotFound:
+            logger.info(f"Creating table: {table_id}...")
+
+            return self.create_table(
+                **table_config.to_bigquery_params(), labels=labels, exists_ok=True
+            )
+
+        if table_config.external is None:
+            return existing
+
+        wanted = table_config.external.to_external_config(
+            require_partition_filter=table_config.require_partition_filter
+        )
+        stored = existing.external_data_configuration
+        if stored is not None and _signature(stored) == _signature(wanted):
+            logger.info(f"The external source of table {table_id} is up to date.")
+
+            return existing
+
+        def update() -> bigquery.table.Table:
+            bq_table = self.client.get_table(table_id)
+            bq_table.external_data_configuration = wanted
+
+            return self.client.update_table(bq_table, ["external_data_configuration"])
+
+        logger.info(f"Updating the external source of table {table_id}...")
         try:
             return _RETRY_ON_PRECONDITION_FAILED(update)()
         except RetryError as e:

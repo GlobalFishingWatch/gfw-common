@@ -337,7 +337,7 @@ class BigQueryHelper:
         description = "; ".join(f"{key} {difference}" for key, difference in updatable.items())
         logger.warning(f"Table {table_id} differs ({description}). Updating it...")
 
-        existing.external_data_configuration = table_config.external.to_patch_config(
+        existing.external_data_configuration = table_config.external.to_external_config(
             require_partition_filter=table_config.require_partition_filter
         )
         self.client.update_table(existing, ["external_data_configuration"])

@@ -132,13 +132,7 @@ def test_differences_reports_the_keys():
     }
 
 
-def test_to_patch_config_sends_null_hive_options_if_not_hive_partitioned():
-    config = ExternalSource(source_uris=URIS).to_patch_config()
+def test_to_external_config_sends_null_hive_options_if_not_hive_partitioned():
+    config = ExternalSource(source_uris=URIS).to_external_config()
 
     assert config.to_api_repr()["hivePartitioningOptions"] is None
-
-
-def test_to_patch_config_is_the_external_config_if_hive_partitioned():
-    source = hive_source(hive_partition_keys={"event_date": "DATE"})
-
-    assert source.to_patch_config().to_api_repr() == source.to_external_config().to_api_repr()

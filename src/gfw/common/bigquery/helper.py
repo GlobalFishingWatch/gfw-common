@@ -5,7 +5,7 @@ import logging
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Optional, Union
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Union
 from unittest import mock
 
 from google.api_core import retry
@@ -14,7 +14,9 @@ from google.cloud import bigquery
 from google.cloud.bigquery import WriteDisposition
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
+from .external_source import ExternalSource
 from .schema import Schema
+from .table_config import TableConfig
 
 
 logger = logging.getLogger(__name__)
@@ -31,6 +33,10 @@ _RETRY_ON_PRECONDITION_FAILED = retry.Retry(
         f"Table changed while updating its metadata, retrying: {exc}"
     ),
 )
+
+
+class TableUpdateError(Exception):
+    """Raised when a table can't be updated in place because it would break it."""
 
 
 class TableRecreationError(Exception):
@@ -197,15 +203,19 @@ class BigQueryHelper:
         self,
         table: str,
         description: str = "",
-        schema: Optional[List[Dict[str, str]]] = None,
+        schema: Optional[Sequence[Union[Dict[str, str], bigquery.SchemaField]]] = None,
         partition_field: Optional[str] = None,
         partition_type: str = bigquery.table.TimePartitioningType.DAY,
         clustering_fields: Optional[list[str]] = None,
         require_partition_filter: bool = False,
         labels: Optional[dict[str, str]] = None,
+        external_config: Optional[bigquery.ExternalConfig] = None,
         **kwargs: Any,
     ) -> bigquery.table.Table:
-        """Creates a BigQuery table.
+        """Creates a BigQuery table, native or external.
+
+        The table is external if ``external_config`` is given, as in BigQuery, where an external
+        table is a table with an external data configuration.
 
         Args:
             table:
@@ -229,10 +239,16 @@ class BigQueryHelper:
 
             require_partition_filter:
                 Whether queries over the table must filter on the partition field.
-                Only has effect when ``partition_field`` is set.
+                Only has effect when ``partition_field`` is set. Ignored for an external
+                table, where the filter is set in ``external_config``.
 
             labels:
                 Dictionary of labels to audit costs.
+
+            external_config:
+                External data configuration, which makes the table external. See
+                :meth:`ExternalSource.to_external_config
+                <gfw.common.bigquery.ExternalSource.to_external_config>`.
 
             **kwargs:
                 Extra keyword arguments to be passed to the :meth:`client.create_table` method.
@@ -244,8 +260,12 @@ class BigQueryHelper:
 
         bq_table = bigquery.table.Table(table_ref, schema=schema)
         bq_table.labels = labels or {}
-        bq_table.require_partition_filter = require_partition_filter
         bq_table.description = description
+
+        if external_config is None:
+            bq_table.require_partition_filter = require_partition_filter
+        else:
+            bq_table.external_data_configuration = external_config
 
         if partition_field is not None:
             bq_table.time_partitioning = bigquery.table.TimePartitioning(
@@ -254,91 +274,6 @@ class BigQueryHelper:
 
         if clustering_fields is not None:
             bq_table.clustering_fields = clustering_fields
-
-        return self.client.create_table(bq_table, **kwargs)
-
-    def create_external_table(
-        self,
-        table: str,
-        source_uris: List[str],
-        description: str = "",
-        schema: Optional[List[bigquery.SchemaField]] = None,
-        source_format: str = bigquery.ExternalSourceFormat.PARQUET,
-        hive_partition_uri_prefix: Optional[str] = None,
-        hive_partition_keys: Optional[Dict[str, str]] = None,
-        require_partition_filter: bool = False,
-        replace: bool = False,
-        **kwargs: Any,
-    ) -> bigquery.table.Table:
-        """Creates a BigQuery external table.
-
-        Args:
-            table:
-                Table name like ``project.dataset.table``.
-
-            source_uris:
-                List of GCS URIs, e.g. ``['gs://bucket/*.parquet']``.
-
-            description:
-                Text to include in the table's description field.
-
-            schema:
-                Schema of the table. If not provided, autodetect is enabled.
-
-            source_format:
-                The format of the source files. Defaults to PARQUET.
-
-            hive_partition_uri_prefix:
-                URI prefix for hive partitioning, e.g. ``'gs://bucket/'``.
-
-            hive_partition_keys:
-                Partition keys and their types, in the order of the path, e.g.
-                ``{'event_date': 'DATE', 'event_hour': 'INT64'}``. If given, the hive partitioning
-                mode is ``CUSTOM`` and BigQuery does not list the files to infer the keys, which
-                times out when there are too many. If not given, the mode is ``AUTO``.
-                Requires ``hive_partition_uri_prefix``.
-
-            require_partition_filter:
-                If True, queries must include a partition filter. Defaults to False.
-
-            replace:
-                If True, the table will be deleted and recreated if it already exists.
-                Defaults to False.
-
-            **kwargs:
-                Extra keyword arguments passed to ``client.create_table``.
-
-        Returns:
-            The created table.
-        """
-        table_ref = self._create_table_reference(table)
-
-        external_config = bigquery.ExternalConfig(source_format)
-        external_config.source_uris = source_uris
-        external_config.autodetect = schema is None
-
-        if hive_partition_keys and hive_partition_uri_prefix is None:
-            raise ValueError("hive_partition_keys requires hive_partition_uri_prefix.")
-
-        if hive_partition_uri_prefix is not None:
-            hive_options = bigquery.HivePartitioningOptions()
-            hive_options.mode = "AUTO"
-            hive_options.source_uri_prefix = hive_partition_uri_prefix
-
-            if hive_partition_keys:
-                keys = "/".join(f"{{{k}:{t}}}" for k, t in hive_partition_keys.items())
-                hive_options.mode = "CUSTOM"
-                hive_options.source_uri_prefix = hive_partition_uri_prefix.rstrip("/") + "/" + keys
-
-            hive_options.require_partition_filter = require_partition_filter
-            external_config.hive_partitioning = hive_options
-
-        bq_table = bigquery.Table(table_ref, schema=schema)
-        bq_table.description = description
-        bq_table.external_data_configuration = external_config
-
-        if replace:
-            self.client.delete_table(table_ref, not_found_ok=True)
 
         return self.client.create_table(bq_table, **kwargs)
 
@@ -723,6 +658,9 @@ class BigQueryHelper:
             schema:
                 Schema to set. Can add fields, relax modes and change descriptions, but BigQuery
                 doesn't allow reordering fields, changing their type or tightening their mode.
+                The fields of the table that the schema does not have are kept after the ones
+                of the schema, e.g. the hive partition keys that BigQuery adds to an external
+                table, which cannot be removed.
 
             description:
                 Description to set.
@@ -744,7 +682,7 @@ class BigQueryHelper:
 
             fields = []
             if schema is not None:
-                bq_table.schema = schema
+                bq_table.schema = _with_fields_of_table(schema, bq_table.schema)
                 fields.append("schema")
 
             if description is not None:
@@ -761,6 +699,76 @@ class BigQueryHelper:
 
             return self.client.update_table(bq_table, fields)
 
+        try:
+            return _RETRY_ON_PRECONDITION_FAILED(update)()
+        except RetryError as e:
+            raise e.cause from e
+
+    def ensure_table(
+        self,
+        table_config: TableConfig,
+        labels: Optional[dict[str, str]] = None,
+    ) -> bigquery.table.Table:
+        """Creates the table of a config if it is missing, and applies its external source.
+
+        An existing external table gets the external source of the config in place, only if it
+        differs from the stored one: the table is never deleted or recreated, and updating it
+        does not read the files. This makes its source URIs, hive mode and partition filter
+        follow the config. An existing native table is left as it is.
+
+        The hive partition keys are fixed when an external table is created: changing them in
+        place leaves the table with the old key columns and breaks its queries. So if the config
+        declares keys (``CUSTOM`` mode) that differ from the ones of the table, in name, type or
+        order, :class:`TableUpdateError` is raised and the table has to be deleted by hand.
+
+        If the table changes while it is being updated (e.g. another job writes it), it is read
+        again and the update retried.
+
+        Args:
+            table_config:
+                The :class:`~gfw.common.bigquery.TableConfig` of the table.
+
+            labels:
+                Labels to set when the table is created. An existing table keeps its labels.
+
+        Returns:
+            The created table, or the existing one, updated if it is external and differed.
+
+        Raises:
+            TableUpdateError: If the hive partition keys of the config differ from the table's.
+        """
+        table_id = table_config.table_id
+
+        try:
+            existing = self.client.get_table(table_id)
+        except NotFound:
+            logger.info(f"Creating table: {table_id}...")
+
+            return self.create_table(
+                **table_config.to_bigquery_params(), labels=labels, exists_ok=True
+            )
+
+        if table_config.external is None:
+            return existing
+
+        wanted = table_config.external.to_external_config(
+            require_partition_filter=table_config.require_partition_filter
+        )
+        stored = existing.external_data_configuration
+        if stored is not None and _signature(stored) == _signature(wanted):
+            logger.info(f"The external source of table {table_id} is up to date.")
+
+            return existing
+
+        _check_hive_keys(existing, table_config.external)
+
+        def update() -> bigquery.table.Table:
+            bq_table = self.client.get_table(table_id)
+            bq_table.external_data_configuration = wanted
+
+            return self.client.update_table(bq_table, ["external_data_configuration"])
+
+        logger.info(f"Updating the external source of table {table_id}...")
         try:
             return _RETRY_ON_PRECONDITION_FAILED(update)()
         except RetryError as e:
@@ -862,3 +870,71 @@ def _has_policy_tags(fields: List[Any]) -> bool:
         if _has_policy_tags(list(field.fields)):
             return True
     return False
+
+
+def _signature(config: bigquery.ExternalConfig) -> tuple[Any, ...]:
+    """Returns what an external config sets, to compare it with the stored one.
+
+    BigQuery adds fields to the stored hive options (e.g. the partition keys it inferred), and
+    does not store a null or false value we send, so the two configs are never equal.
+    """
+    hive = config.hive_partitioning
+    if hive is None:
+        return (list(config.source_uris), config.source_format, None)
+
+    return (
+        list(config.source_uris),
+        config.source_format,
+        (hive.mode, hive.source_uri_prefix, bool(hive.require_partition_filter)),
+    )
+
+
+def _with_fields_of_table(
+    schema: Sequence[Union[Dict[str, str], bigquery.SchemaField]],
+    table_schema: Sequence[Union[Dict[str, str], bigquery.SchemaField]],
+) -> List[Union[Dict[str, str], bigquery.SchemaField]]:
+    """Returns the schema followed by the fields of the table that it does not have."""
+    names = {_field_name(field) for field in schema}
+    extra = [field for field in table_schema if _field_name(field) not in names]
+
+    return [*schema, *extra]
+
+
+def _field_name(field: Union[Dict[str, str], bigquery.SchemaField]) -> str:
+    if isinstance(field, dict):
+        return field["name"]
+
+    return field.name
+
+
+_TYPE_ALIASES = {"INT64": "INTEGER", "FLOAT64": "FLOAT", "BOOL": "BOOLEAN"}
+
+
+def _check_hive_keys(table: bigquery.table.Table, external: ExternalSource) -> None:
+    """Raises if the hive keys of the config differ from the ones the table was created with.
+
+    The keys are only compared if the config declares them. Without them (``AUTO`` mode),
+    BigQuery infers them from the files.
+    """
+    if not external.hive_partition_keys:
+        return
+
+    hive = table.external_data_configuration.hive_partitioning
+    stored_names: list[str] = []
+    if hive is not None:
+        stored_names = hive.to_api_repr().get("fields", [])
+
+    types = {field.name: field.field_type for field in table.schema}
+    stored = {name: types.get(name) for name in stored_names}
+    wanted = {
+        key["name"]: _TYPE_ALIASES.get(key["type"], key["type"])
+        for key in external.hive_partition_keys
+    }
+    if list(stored.items()) == list(wanted.items()):
+        return
+
+    raise TableUpdateError(
+        f"{table.full_table_id} has the hive partition keys {stored}, but the config has "
+        f"{wanted}. They are fixed when the table is created, and changing them in place breaks "
+        "its queries. Delete the table and run again to create it with the new keys."
+    )

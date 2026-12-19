@@ -15,6 +15,7 @@ from typing import Any, Optional, Tuple
 
 from gfw.common.resources import SCHEMAS_FOLDER, load_schema, top_level_package
 
+from .external_source import ExternalSource
 from .table_description import EmptyTableDescription, TableDescription
 
 
@@ -47,7 +48,13 @@ class TableConfig(ABC):
     """Optional tuple of fields for clustering."""
 
     require_partition_filter: bool = False
-    """Whether queries over the table must filter on the partition field."""
+    """Whether queries over the table must filter on the partition field.
+
+    For an external table, whether queries must filter on a hive partition key.
+    """
+
+    external: Optional[ExternalSource] = None
+    """Files that back the table, if it is an external table. None for a native table."""
 
     @cached_property
     def schema(self) -> list[dict[str, str]]:
@@ -72,6 +79,12 @@ class TableConfig(ABC):
         Returns:
             A dictionary of parameters suitable for BigQuery operations.
         """
+        external_config = None
+        if self.external is not None:
+            external_config = self.external.to_external_config(
+                require_partition_filter=self.require_partition_filter
+            )
+
         bigquery_params = {
             "table": self.table_id,
             "schema": self.schema,
@@ -79,6 +92,7 @@ class TableConfig(ABC):
             "partition_field": self.partition_field,
             "clustering_fields": self.clustering_fields,
             "require_partition_filter": self.require_partition_filter,
+            "external_config": external_config,
         }
 
         description = self.render_description()
@@ -86,6 +100,19 @@ class TableConfig(ABC):
             bigquery_params["description"] = description
 
         return bigquery_params
+
+    def schema_with_hive_keys(self) -> list[dict[str, str]]:
+        """Returns the schema followed by the hive partition keys, with their descriptions.
+
+        BigQuery adds a column for each hive partition key to an external table, after the
+        columns of the files, and rejects them in the schema of a new table. This is the schema
+        that the table has afterwards, to set the descriptions of the keys on it.
+        """
+        keys = []
+        if self.external is not None:
+            keys = self.external.hive_partition_keys or []
+
+        return [*self.schema, *keys]
 
     def render_description(self) -> str:
         """Returns the rendered description, or an empty string if there is none."""

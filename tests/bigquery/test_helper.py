@@ -813,9 +813,12 @@ def test_create_table_with_external_config_is_an_external_table():
     assert not table.require_partition_filter
 
 
-def test_create_table_replace_deletes_the_table_first():
+def test_create_external_table_replace_deletes_the_table_first():
     helper = BigQueryHelper.mocked(project="test")
 
-    helper.create_table(table="dataset.table", replace=True)
+    helper.create_external_table(
+        table="dataset.table", source_uris=["gs://bucket/*.parquet"], replace=True
+    )
 
     helper.client.delete_table.assert_called_once()
+    helper.client.create_table.assert_called_once()

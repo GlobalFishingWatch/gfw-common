@@ -206,7 +206,6 @@ class BigQueryHelper:
         require_partition_filter: bool = False,
         labels: Optional[dict[str, str]] = None,
         external_config: Optional[bigquery.ExternalConfig] = None,
-        replace: bool = False,
         **kwargs: Any,
     ) -> bigquery.table.Table:
         """Creates a BigQuery table, native or external.
@@ -247,10 +246,6 @@ class BigQueryHelper:
                 :meth:`ExternalSource.to_external_config
                 <gfw.common.bigquery.ExternalSource.to_external_config>`.
 
-            replace:
-                If True, the table will be deleted and recreated if it already exists.
-                Defaults to False.
-
             **kwargs:
                 Extra keyword arguments to be passed to the :meth:`client.create_table` method.
 
@@ -275,9 +270,6 @@ class BigQueryHelper:
 
         if clustering_fields is not None:
             bq_table.clustering_fields = clustering_fields
-
-        if replace:
-            self.client.delete_table(table_ref, not_found_ok=True)
 
         return self.client.create_table(bq_table, **kwargs)
 
@@ -399,12 +391,14 @@ class BigQueryHelper:
             require_partition_filter=require_partition_filter,
         )
 
+        if replace:
+            self.client.delete_table(self._create_table_reference(table), not_found_ok=True)
+
         return self.create_table(
             table,
             description=description,
             schema=schema,
             external_config=external_config,
-            replace=replace,
             **kwargs,
         )
 

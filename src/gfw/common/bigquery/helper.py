@@ -14,7 +14,7 @@ from google.cloud import bigquery
 from google.cloud.bigquery import WriteDisposition
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
-from .external_source import ExternalSource
+from .external_source import ExternalSource, hive_key_names
 from .schema import Schema
 from .table_config import TableConfig
 
@@ -225,7 +225,8 @@ class BigQueryHelper:
                 Text to include in the table's description field.
 
             schema:
-                Schema of the table.
+                Schema of the table. For an external table, the hive partition keys are left
+                out, as BigQuery rejects them in the schema of a new table and adds them itself.
 
             partition_field:
                 Name of field to use for time partitioning.
@@ -257,6 +258,10 @@ class BigQueryHelper:
             The created table.
         """
         table_ref = self._create_table_reference(table)
+
+        if schema is not None and external_config is not None:
+            keys = hive_key_names(external_config)
+            schema = [field for field in schema if _field_name(field) not in keys]
 
         bq_table = bigquery.table.Table(table_ref, schema=schema)
         bq_table.labels = labels or {}

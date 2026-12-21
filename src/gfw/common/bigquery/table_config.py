@@ -63,8 +63,16 @@ class TableConfig(ABC):
         Reads :attr:`schema_file` from :attr:`SCHEMAS_FOLDER`, in the top-level package of the
         subclass (e.g. ``pipe_gaps/assets/schemas``). Override this to adjust the schema,
         starting from ``super().schema``.
+
+        For an external table, the hive partition keys follow the columns of the files, as they
+        are in the table once BigQuery has added them. :meth:`BigQueryHelper.create_table
+        <gfw.common.bigquery.BigQueryHelper.create_table>` leaves them out when creating it.
         """
-        return load_schema(top_level_package(type(self)), self.schema_file, self.SCHEMAS_FOLDER)
+        schema = load_schema(top_level_package(type(self)), self.schema_file, self.SCHEMAS_FOLDER)
+        if self.external is None:
+            return schema
+
+        return [*schema, *(self.external.hive_partition_keys or [])]
 
     def to_bigquery_params(self, include_description: bool = True) -> dict[str, Any]:
         """Returns parameters for BigQuery table creation or write operations.
@@ -100,19 +108,6 @@ class TableConfig(ABC):
             bigquery_params["description"] = description
 
         return bigquery_params
-
-    def schema_with_hive_keys(self) -> list[dict[str, str]]:
-        """Returns the schema followed by the hive partition keys, with their descriptions.
-
-        BigQuery adds a column for each hive partition key to an external table, after the
-        columns of the files, and rejects them in the schema of a new table. This is the schema
-        that the table has afterwards, to set the descriptions of the keys on it.
-        """
-        keys = []
-        if self.external is not None:
-            keys = self.external.hive_partition_keys or []
-
-        return [*self.schema, *keys]
 
     def render_description(self) -> str:
         """Returns the rendered description, or an empty string if there is none."""

@@ -782,3 +782,40 @@ def test_create_table_with_external_config_is_an_external_table():
     table = helper.client.create_table.call_args.args[0]
     assert table.external_data_configuration.source_uris == ["gs://bucket/*.parquet"]
     assert not table.require_partition_filter
+
+
+def test_create_table_leaves_the_hive_keys_out_of_the_schema_of_an_external_table():
+    helper = BigQueryHelper.mocked(project="test")
+    external_config = ExternalSource(
+        source_uris=["gs://bucket/*.parquet"],
+        hive_partition_uri_prefix="gs://bucket/",
+        hive_partition_keys=[{"name": "event_date", "type": "DATE"}],
+    ).to_external_config()
+
+    helper.create_table(
+        table="dataset.table",
+        schema=[
+            {"name": "id", "type": "STRING"},
+            {"name": "event_date", "type": "DATE", "description": "The date."},
+        ],
+        external_config=external_config,
+    )
+
+    table = helper.client.create_table.call_args.args[0]
+    assert [f.name for f in table.schema] == ["id"]
+
+
+def test_create_table_keeps_the_whole_schema_of_an_external_table_in_auto_mode():
+    helper = BigQueryHelper.mocked(project="test")
+    external_config = ExternalSource(
+        source_uris=["gs://bucket/*.parquet"], hive_partition_uri_prefix="gs://bucket/"
+    ).to_external_config()
+
+    helper.create_table(
+        table="dataset.table",
+        schema=[{"name": "id", "type": "STRING"}, {"name": "event_date", "type": "DATE"}],
+        external_config=external_config,
+    )
+
+    table = helper.client.create_table.call_args.args[0]
+    assert [f.name for f in table.schema] == ["id", "event_date"]

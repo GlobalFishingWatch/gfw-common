@@ -158,7 +158,8 @@ def update_table_hook(
     Args:
         table_config:
             :class:`~gfw.common.bigquery.TableConfig` instance containing table details.
-            Its schema, with the hive partition keys of an external table, replaces the table's.
+            Its schema, which includes the hive partition keys of an external table, replaces
+            the table's.
             Its description, if any, replaces the table's, and its ``require_partition_filter``
             is applied to the table.
 
@@ -186,7 +187,7 @@ def update_table_hook(
         bq = BigQueryHelper(client_factory=bq_client_factory, project=p.cloud_options.project)
         bq.update_table_metadata(
             table_id,
-            schema=table_config.schema_with_hive_keys(),
+            schema=table_config.schema,
             description=description,
             labels=labels,
             require_partition_filter=table_config.require_partition_filter,

@@ -11,6 +11,10 @@ class DummyTableConfig(TableConfig):
         return [{"name": "id", "type": "STRING"}]
 
 
+class FileTableConfig(TableConfig):
+    pass
+
+
 @pytest.fixture
 def config():
     return DummyTableConfig(
@@ -118,23 +122,32 @@ def test_to_bigquery_params_builds_the_external_config(config):
     assert external_config.hive_partitioning.require_partition_filter is True
 
 
-def test_schema_with_hive_keys_is_the_schema_for_a_native_table(config):
-    assert config.schema_with_hive_keys() == config.schema
+@pytest.fixture
+def file_config(monkeypatch):
+    monkeypatch.setattr(
+        "gfw.common.bigquery.table_config.load_schema",
+        lambda *args: [{"name": "id", "type": "STRING"}],
+    )
+
+    return FileTableConfig(table_id="project.dataset.table", schema_file="schema.json")
 
 
-def test_schema_with_hive_keys_adds_the_keys_with_their_descriptions(config):
+def test_schema_is_the_file_schema_for_a_native_table(file_config):
+    assert file_config.schema == [{"name": "id", "type": "STRING"}]
+
+
+def test_schema_adds_the_hive_keys_with_their_descriptions(file_config):
     key = {"name": "event_date", "type": "DATE", "description": "The date."}
-    config.external = ExternalSource(
+    file_config.external = ExternalSource(
         source_uris=["gs://bucket/*.parquet"],
         hive_partition_uri_prefix="gs://bucket/",
         hive_partition_keys=[key],
     )
 
-    assert config.schema_with_hive_keys() == [*config.schema, key]
-    assert config.to_bigquery_params()["schema"] == config.schema
+    assert file_config.schema == [{"name": "id", "type": "STRING"}, key]
 
 
-def test_schema_with_hive_keys_is_the_schema_for_an_external_table_without_keys(config):
-    config.external = ExternalSource(source_uris=["gs://bucket/*.parquet"])
+def test_schema_is_the_file_schema_for_an_external_table_without_keys(file_config):
+    file_config.external = ExternalSource(source_uris=["gs://bucket/*.parquet"])
 
-    assert config.schema_with_hive_keys() == config.schema
+    assert file_config.schema == [{"name": "id", "type": "STRING"}]

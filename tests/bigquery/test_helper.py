@@ -9,6 +9,7 @@ from google.cloud import bigquery
 from google.cloud.bigquery import SchemaField, WriteDisposition
 
 from gfw.common.bigquery import helper as helper_module
+from gfw.common.bigquery.external_source import ExternalSource
 from gfw.common.bigquery.helper import BigQueryHelper, QueryResult
 from gfw.common.bigquery.schema import Schema
 from gfw.common.bigquery.table_config import TableConfig
@@ -381,6 +382,28 @@ def test_update_table_metadata_only_updates_given_fields():
     assert table.description == "A table."
 
 
+def test_update_table_metadata_keeps_the_fields_of_the_table_that_the_schema_does_not_have():
+    helper = BigQueryHelper.mocked(project="test")
+    helper.client.get_table.return_value = bigquery.Table(
+        "project.dataset.output",
+        schema=[
+            SchemaField("id", "STRING", description="old"),
+            SchemaField("event_date", "DATE"),
+        ],
+    )
+
+    helper.update_table_metadata(
+        "dataset.output", schema=[{"name": "id", "type": "STRING", "description": "new"}]
+    )
+
+    table, fields = helper.client.update_table.call_args[0]
+    assert [(f.name, f.field_type, f.description) for f in table.schema] == [
+        ("id", "STRING", "new"),
+        ("event_date", "DATE", None),
+    ]
+    assert fields == ["schema"]
+
+
 def test_update_table_metadata_sets_require_partition_filter():
     helper = BigQueryHelper.mocked(project="test")
 
@@ -732,52 +755,67 @@ def test_run_query_warns_on_write_truncate_when_the_schema_is_not_updated(caplog
     assert "WRITE_TRUNCATE into dataset.output without a schema" in caplog.text
 
 
-def hive_options_of_created_external_table(helper):
-    table = helper.client.create_table.call_args.args[0]
-
-    return table.external_data_configuration.hive_partitioning
-
-
-def test_create_external_table_uses_auto_hive_mode_by_default():
+def test_create_table_without_external_config_is_a_native_table():
     helper = BigQueryHelper.mocked(project="test")
 
-    helper.create_external_table(
+    helper.create_table(
         table="dataset.table",
-        source_uris=["gs://bucket/messages/*.parquet"],
-        hive_partition_uri_prefix="gs://bucket/messages/",
-    )
-
-    hive = hive_options_of_created_external_table(helper)
-    assert hive.mode == "AUTO"
-    assert hive.source_uri_prefix == "gs://bucket/messages/"
-
-
-@pytest.mark.parametrize("prefix", ["gs://bucket/messages/", "gs://bucket/messages"])
-def test_create_external_table_with_partition_keys_uses_custom_hive_mode(prefix):
-    helper = BigQueryHelper.mocked(project="test")
-
-    helper.create_external_table(
-        table="dataset.table",
-        source_uris=["gs://bucket/messages/*.parquet"],
-        hive_partition_uri_prefix=prefix,
-        hive_partition_keys={"event_source": "STRING", "event_date": "DATE"},
+        schema=[{"name": "id", "type": "STRING"}],
         require_partition_filter=True,
     )
 
-    hive = hive_options_of_created_external_table(helper)
-    assert hive.mode == "CUSTOM"
-    assert hive.source_uri_prefix == "gs://bucket/messages/{event_source:STRING}/{event_date:DATE}"
-    assert hive.require_partition_filter is True
+    table = helper.client.create_table.call_args.args[0]
+    assert table.external_data_configuration is None
+    assert table.require_partition_filter is True
 
 
-def test_create_external_table_partition_keys_require_prefix():
+def test_create_table_with_external_config_is_an_external_table():
     helper = BigQueryHelper.mocked(project="test")
+    external_config = ExternalSource(source_uris=["gs://bucket/*.parquet"]).to_external_config()
 
-    with pytest.raises(ValueError, match="hive_partition_uri_prefix"):
-        helper.create_external_table(
-            table="dataset.table",
-            source_uris=["gs://bucket/messages/*.parquet"],
-            hive_partition_keys={"event_date": "DATE"},
-        )
+    helper.create_table(
+        table="dataset.table",
+        external_config=external_config,
+        require_partition_filter=True,
+    )
 
-    helper.client.create_table.assert_not_called()
+    table = helper.client.create_table.call_args.args[0]
+    assert table.external_data_configuration.source_uris == ["gs://bucket/*.parquet"]
+    assert not table.require_partition_filter
+
+
+def test_create_table_leaves_the_hive_keys_out_of_the_schema_of_an_external_table():
+    helper = BigQueryHelper.mocked(project="test")
+    external_config = ExternalSource(
+        source_uris=["gs://bucket/*.parquet"],
+        hive_partition_uri_prefix="gs://bucket/",
+        hive_partition_keys=[{"name": "event_date", "type": "DATE"}],
+    ).to_external_config()
+
+    helper.create_table(
+        table="dataset.table",
+        schema=[
+            {"name": "id", "type": "STRING"},
+            {"name": "event_date", "type": "DATE", "description": "The date."},
+        ],
+        external_config=external_config,
+    )
+
+    table = helper.client.create_table.call_args.args[0]
+    assert [f.name for f in table.schema] == ["id"]
+
+
+def test_create_table_keeps_the_whole_schema_of_an_external_table_in_auto_mode():
+    helper = BigQueryHelper.mocked(project="test")
+    external_config = ExternalSource(
+        source_uris=["gs://bucket/*.parquet"], hive_partition_uri_prefix="gs://bucket/"
+    ).to_external_config()
+
+    helper.create_table(
+        table="dataset.table",
+        schema=[{"name": "id", "type": "STRING"}, {"name": "event_date", "type": "DATE"}],
+        external_config=external_config,
+    )
+
+    table = helper.client.create_table.call_args.args[0]
+    assert [f.name for f in table.schema] == ["id", "event_date"]

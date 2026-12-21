@@ -1,5 +1,6 @@
 import pytest
 
+from gfw.common.bigquery.external_source import ExternalSource
 from gfw.common.bigquery.table_config import TableConfig
 from gfw.common.bigquery.table_description import TableDescription
 
@@ -8,6 +9,10 @@ class DummyTableConfig(TableConfig):
     @property
     def schema(self):
         return [{"name": "id", "type": "STRING"}]
+
+
+class FileTableConfig(TableConfig):
+    pass
 
 
 @pytest.fixture
@@ -96,3 +101,53 @@ def test_to_bigquery_params_omits_empty_description():
     config = DummyTableConfig(table_id="p.d.t", schema_file="schema.json")
 
     assert "description" not in config.to_bigquery_params()
+
+
+def test_to_bigquery_params_has_no_external_config_by_default(config):
+    assert config.to_bigquery_params()["external_config"] is None
+
+
+def test_to_bigquery_params_builds_the_external_config(config):
+    config.external = ExternalSource(
+        source_uris=["gs://bucket/messages/*.parquet"],
+        hive_partition_uri_prefix="gs://bucket/messages/",
+        hive_partition_keys=[{"name": "event_date", "type": "DATE"}],
+    )
+    config.require_partition_filter = True
+
+    external_config = config.to_bigquery_params()["external_config"]
+
+    assert external_config.source_uris == ["gs://bucket/messages/*.parquet"]
+    assert external_config.hive_partitioning.mode == "CUSTOM"
+    assert external_config.hive_partitioning.require_partition_filter is True
+
+
+@pytest.fixture
+def file_config(monkeypatch):
+    monkeypatch.setattr(
+        "gfw.common.bigquery.table_config.load_schema",
+        lambda *args: [{"name": "id", "type": "STRING"}],
+    )
+
+    return FileTableConfig(table_id="project.dataset.table", schema_file="schema.json")
+
+
+def test_schema_is_the_file_schema_for_a_native_table(file_config):
+    assert file_config.schema == [{"name": "id", "type": "STRING"}]
+
+
+def test_schema_adds_the_hive_keys_with_their_descriptions(file_config):
+    key = {"name": "event_date", "type": "DATE", "description": "The date."}
+    file_config.external = ExternalSource(
+        source_uris=["gs://bucket/*.parquet"],
+        hive_partition_uri_prefix="gs://bucket/",
+        hive_partition_keys=[key],
+    )
+
+    assert file_config.schema == [{"name": "id", "type": "STRING"}, key]
+
+
+def test_schema_is_the_file_schema_for_an_external_table_without_keys(file_config):
+    file_config.external = ExternalSource(source_uris=["gs://bucket/*.parquet"])
+
+    assert file_config.schema == [{"name": "id", "type": "STRING"}]

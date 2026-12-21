@@ -4,11 +4,13 @@ from unittest import mock
 
 import pytest
 
+from google.api_core.exceptions import NotFound
+
 from gfw.common.beam.pipeline import Pipeline
 from gfw.common.beam.pipeline.hooks import (
-    create_table_hook,
     create_view_hook,
     delete_events_hook,
+    ensure_table_hook,
     update_table_hook,
 )
 from gfw.common.bigquery.helper import BigQueryHelper
@@ -21,8 +23,14 @@ def table_config():
         description = None
         require_partition_filter = False
 
+        @property
+        def schema(self):
+            return [{"name": "id", "type": "STRING", "description": "An id."}]
+
         def to_bigquery_params(self):
             return {"table": self.table_id, "schema": [{"name": "id", "type": "STRING"}]}
+
+        external = None
 
         def delete_query(self, start_date: date, end_date: Optional[date] = None):
             return f"DELETE FROM dataset.table WHERE event_date > '{start_date}'"
@@ -43,6 +51,20 @@ def bq_client_factory(bq_clients):
 
     def factory(**kwargs):
         client = mock_factory(**kwargs)
+        bq_clients.append(client)
+        return client
+
+    return factory
+
+
+@pytest.fixture
+def bq_client_factory_without_table(bq_clients):
+    """A bq_client_factory whose clients find no existing table."""
+    mock_factory = BigQueryHelper.get_client_factory(mocked=True)
+
+    def factory(**kwargs):
+        client = mock_factory(**kwargs)
+        client.get_table.side_effect = NotFound("not found")
         bq_clients.append(client)
         return client
 
@@ -103,10 +125,12 @@ def test_create_view_hook_labels_the_view_and_its_ddl_job(
     assert ddl_call[1]["job_config"].labels == LABELS
 
 
-def test_create_table_hook_creates_the_table_with_labels(
-    table_config, pipeline, bq_client_factory, bq_clients
+def test_ensure_table_hook_creates_the_table_with_labels(
+    table_config, pipeline, bq_client_factory_without_table, bq_clients
 ):
-    hook = create_table_hook(table_config, labels=LABELS, bq_client_factory=bq_client_factory)
+    hook = ensure_table_hook(
+        table_config, labels=LABELS, bq_client_factory=bq_client_factory_without_table
+    )
     hook(pipeline)
 
     (client,) = bq_clients
@@ -114,6 +138,16 @@ def test_create_table_hook_creates_the_table_with_labels(
     assert created_table.table_id == "table"
     assert created_table.labels == LABELS
     assert client.create_table.call_args[1]["exists_ok"] is True
+
+
+def test_ensure_table_hook_leaves_an_existing_native_table(
+    table_config, pipeline, bq_client_factory, bq_clients
+):
+    hook = ensure_table_hook(table_config, labels=LABELS, bq_client_factory=bq_client_factory)
+    hook(pipeline)
+
+    (client,) = bq_clients
+    client.create_table.assert_not_called()
 
 
 def test_update_table_hook_sets_the_description_and_labels(
@@ -128,10 +162,21 @@ def test_update_table_hook_sets_the_description_and_labels(
     updated_table, fields = client.update_table.call_args[0]
     assert updated_table.description == "A table."
     assert updated_table.labels == LABELS
-    assert fields == ["description", "labels", "require_partition_filter"]
+    assert fields == ["schema", "description", "labels", "require_partition_filter"]
 
 
-def test_update_table_hook_without_description_only_sets_the_labels(
+def test_update_table_hook_sets_the_schema_with_the_field_descriptions(
+    table_config, pipeline, bq_client_factory, bq_clients
+):
+    hook = update_table_hook(table_config, labels=LABELS, bq_client_factory=bq_client_factory)
+    hook(pipeline)
+
+    (client,) = bq_clients
+    updated_table, _ = client.update_table.call_args[0]
+    assert updated_table.schema == table_config.schema
+
+
+def test_update_table_hook_without_description_only_sets_the_schema_and_labels(
     table_config, pipeline, bq_client_factory, bq_clients
 ):
     hook = update_table_hook(table_config, labels=LABELS, bq_client_factory=bq_client_factory)
@@ -139,7 +184,7 @@ def test_update_table_hook_without_description_only_sets_the_labels(
 
     (client,) = bq_clients
     _, fields = client.update_table.call_args[0]
-    assert fields == ["labels", "require_partition_filter"]
+    assert fields == ["schema", "labels", "require_partition_filter"]
 
 
 def test_update_table_hook_applies_require_partition_filter(
@@ -155,7 +200,7 @@ def test_update_table_hook_applies_require_partition_filter(
     assert updated_table.require_partition_filter is True
 
 
-@pytest.mark.parametrize("make_hook", [create_view_hook, create_table_hook, update_table_hook])
+@pytest.mark.parametrize("make_hook", [create_view_hook, ensure_table_hook, update_table_hook])
 def test_hooks_require_labels(make_hook):
     with pytest.raises(TypeError, match="labels"):
         make_hook(object())

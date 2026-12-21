@@ -101,13 +101,17 @@ def delete_events_hook(
     return _hook
 
 
-def create_table_hook(
+def ensure_table_hook(
     table_config: TableConfig,
     *,
     labels: dict[str, str],
     bq_client_factory: Callable[..., bigquery.Client] = bigquery.client.Client,
 ) -> Callable[[Pipeline], None]:
     """Returns a hook function to create a BigQuery table.
+
+    The table is created if it is missing, and the external source of an existing external
+    table is updated, see :meth:`BigQueryHelper.ensure_table
+    <gfw.common.bigquery.BigQueryHelper.ensure_table>`.
 
     Args:
         table_config:
@@ -123,16 +127,12 @@ def create_table_hook(
 
     Returns:
         A callable hook that accepts a :class:`~gfw.common.beam.pipeline.Pipeline`
-        instance and creates the view.
+        instance and creates the table.
     """
 
     def _hook(p: Pipeline) -> None:
-        view_id = table_config.table_id
-        logger.info(f"Creating table: {view_id}...")
         bq = BigQueryHelper(client_factory=bq_client_factory, project=p.cloud_options.project)
-        params = table_config.to_bigquery_params()
-        bq.create_table(**params, labels=labels, exists_ok=True)
-        logger.info("Done.")
+        bq.ensure_table(table_config, labels=labels)
 
     return _hook
 
@@ -143,12 +143,14 @@ def update_table_hook(
     labels: dict[str, str],
     bq_client_factory: Callable[..., bigquery.Client] = bigquery.client.Client,
 ) -> Callable[[Pipeline], None]:
-    """Returns a hook function to set a BigQuery table's description, labels and partition filter.
+    """Returns a hook function to set a BigQuery table's schema, description and labels.
 
     Meant as a post-hook for pipelines that write with ``CREATE_NEVER``: the table is
-    created with its partitioning and clustering in a pre-hook (:func:`create_table_hook`),
-    and its description, labels and ``require_partition_filter`` are set here once the data
-    is written, so they also reach tables that already existed. Passing the
+    created with its partitioning and clustering in a pre-hook (:func:`ensure_table_hook`),
+    and its schema, description, labels and ``require_partition_filter`` are set here once the
+    data is written, so they also reach tables that already existed. The schema can add fields,
+    relax modes and change descriptions, but BigQuery does not allow reordering fields, changing
+    their type or tightening their mode. Passing the
     description to the load job instead (``destinationTableProperties``) only works on new
     tables: on an existing table, BigQuery fails the job if the description differs from
     the current one.
@@ -156,6 +158,8 @@ def update_table_hook(
     Args:
         table_config:
             :class:`~gfw.common.bigquery.TableConfig` instance containing table details.
+            Its schema, which includes the hive partition keys of an external table, replaces
+            the table's.
             Its description, if any, replaces the table's, and its ``require_partition_filter``
             is applied to the table.
 
@@ -173,7 +177,9 @@ def update_table_hook(
 
     def _hook(p: Pipeline) -> None:
         table_id = table_config.table_id
-        logger.info(f"Updating the description, labels and partition filter of {table_id}...")
+        logger.info(
+            f"Updating the schema, description, labels and partition filter of {table_id}..."
+        )
         description = None
         if table_config.description is not None:
             description = table_config.description.render()
@@ -181,6 +187,7 @@ def update_table_hook(
         bq = BigQueryHelper(client_factory=bq_client_factory, project=p.cloud_options.project)
         bq.update_table_metadata(
             table_id,
+            schema=table_config.schema,
             description=description,
             labels=labels,
             require_partition_filter=table_config.require_partition_filter,

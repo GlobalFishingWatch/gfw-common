@@ -2,6 +2,15 @@
 
 .. currentmodule:: gfw.common.bigquery
 
+Functions
+---------
+
+.. autosummary::
+   :toctree: ../_autosummary/
+   :signatures: none
+
+   events_base_schema
+
 Classes
 -------
 
@@ -12,6 +21,7 @@ Classes
 
    BigQueryHelper
    EmptyTableDescription
+   EventsTableConfig
    ExternalSource
    QueryResult
    Schema
@@ -23,6 +33,7 @@ Classes
    ViewConfig
 """
 
+from .events import EventsTableConfig, events_base_schema
 from .external_source import ExternalSource
 from .helper import BigQueryHelper, QueryResult, TableRecreationError, TableUpdateError
 from .schema import Schema
@@ -34,6 +45,7 @@ from .view_config import SingleSourceViewConfig, ViewConfig
 __all__ = [
     "BigQueryHelper",
     "EmptyTableDescription",
+    "EventsTableConfig",
     "ExternalSource",
     "QueryResult",
     "Schema",
@@ -43,4 +55,5 @@ __all__ = [
     "TableRecreationError",
     "TableUpdateError",
     "ViewConfig",
+    "events_base_schema",
 ]

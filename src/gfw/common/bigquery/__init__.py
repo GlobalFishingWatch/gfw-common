@@ -33,11 +33,10 @@ Classes
    ViewConfig
 """
 
-from .events import EventsTableConfig, events_base_schema
 from .external_source import ExternalSource
 from .helper import BigQueryHelper, QueryResult, TableRecreationError, TableUpdateError
 from .schema import Schema
-from .table_config import TableConfig
+from .table_config import EventsTableConfig, TableConfig, events_base_schema
 from .table_description import EmptyTableDescription, TableDescription
 from .view_config import SingleSourceViewConfig, ViewConfig
 

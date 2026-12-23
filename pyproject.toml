@@ -4,10 +4,15 @@ requires = ["setuptools>=69"]  # Ships py.typed automatically (PEP 561).
 build-backend = "setuptools.build_meta"
 
 
+# Data files shipped with the package.
+[tool.setuptools.package-data]
+"gfw.common" = ["assets/schemas/*.json"]
+
+
 # Project metadata.
 [project]
 name = "gfw-common"
-version = "0.30.0"
+version = "0.31.0"
 description = "Common place for GFW reusable Python components."
 readme = "README.md"
 license = "Apache-2.0"

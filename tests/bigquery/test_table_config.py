@@ -3,7 +3,6 @@ import pytest
 from gfw.common.bigquery.external_source import ExternalSource
 from gfw.common.bigquery.table_config import EventsTableConfig, TableConfig, events_base_schema
 from gfw.common.bigquery.table_description import TableDescription
-from gfw.common.resources import load_schema
 
 
 class DummyTableConfig(TableConfig):
@@ -161,13 +160,7 @@ OWN_FIELD = {"name": "my_field", "type": "BOOLEAN"}
 @pytest.fixture
 def events_config(mocker):
     # The event type's own schema file lives in the package of the subclass.
-    def _load_schema(package, filename, *args):
-        if filename == "own.json":
-            return [dict(OWN_FIELD)]
-
-        return load_schema(package, filename, *args)
-
-    mocker.patch("gfw.common.bigquery.table_config.load_schema", side_effect=_load_schema)
+    mocker.patch("gfw.common.bigquery.table_config.load_schema", return_value=[dict(OWN_FIELD)])
     return EventsTableConfig(table_id="p.d.events", schema_file="own.json", regions=REGIONS)
 
 

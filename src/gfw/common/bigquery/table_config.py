@@ -17,14 +17,11 @@ from datetime import date
 from functools import cached_property
 from typing import Any, Optional, Sequence, Tuple
 
+from gfw.common.assets.schemas import get_schema
 from gfw.common.resources import SCHEMAS_FOLDER, load_schema, top_level_package
 
 from .external_source import ExternalSource
 from .table_description import EmptyTableDescription, TableDescription
-
-
-BASE_SCHEMA_PACKAGE = "gfw.common"
-BASE_SCHEMA_FILE = "events.json"
 
 
 def events_base_schema(regions: Sequence[dict[str, str]] = ()) -> list[dict[str, Any]]:
@@ -38,7 +35,7 @@ def events_base_schema(regions: Sequence[dict[str, str]] = ()) -> list[dict[str,
     Returns:
         The fields of the base schema, as BigQuery field dicts.
     """
-    schema = load_schema(BASE_SCHEMA_PACKAGE, BASE_SCHEMA_FILE)
+    schema = get_schema("events.json")
     for column in schema:
         if column["name"] == "regions_mean_position":
             column["fields"] = [
